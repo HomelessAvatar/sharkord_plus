@@ -615,6 +615,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   );
   const nsAudioContextsRef = useRef<AudioContext[]>([]);
   const micMutedRef = useRef(ownVoiceState.micMuted);
+  const micLostOnEndedRef = useRef(false);
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
   const localVideoStreamRef = useRef<MediaStream | undefined>(localVideoStream);
   const prevMicrophoneIdRef = useRef(devices.microphoneId);
   const prevWebcamIdRef = useRef(devices.webcamId);
@@ -689,14 +692,6 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     });
   }, [devices.noiseGateThresholdDb]);
 
-  useEffect(() => {
-    if (!microphoneGainNodeRef.current) return;
-
-    microphoneGainNodeRef.current.gain.value = percentToGain(
-      devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN
-    );
-  }, [devices.micInputGain]);
-
   const captureProcessedMicStream = useCallback(async () => {
     const useNsChain =
       devices.noiseSuppression === NoiseSuppression.DTLN ||
@@ -762,7 +757,16 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
 
     if (shouldUseGainNode || canUseNoiseGate) {
       try {
-        audioContext = new window.AudioContext();
+        try {
+          audioContext = new window.AudioContext({ sampleRate: 48000 });
+        } catch {
+          audioContext = new window.AudioContext();
+        }
+
+        if (audioContext.state === 'suspended') {
+          await audioContext.resume();
+        }
+
         const source = audioContext.createMediaStreamSource(rawStream);
         const createdGainNode = audioContext.createGain();
         createdGainNode.gain.value = percentToGain(micInputGain);
@@ -897,6 +901,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       noiseGateNode: AudioWorkletNode | null;
       nsAudioContexts: AudioContext[];
     }) => {
+      micLostOnEndedRef.current = false;
       rawMicrophoneStreamRef.current = captured.rawStream;
       microphoneNoiseGateAudioContextRef.current = captured.audioContext;
       microphoneGainNodeRef.current = captured.gainNode;
@@ -908,6 +913,8 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
 
       captured.rawAudioTrack.onended = () => {
         voiceLogger.warn('mic: track ended, cleaning up');
+
+        micLostOnEndedRef.current = !micMutedRef.current;
 
         captured.transmitStream.getAudioTracks().forEach((track) => {
           track.stop();
@@ -925,6 +932,78 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       syncTransmitMicrophoneTrackState
     ]
   );
+
+  const captureProcessedMicStreamRef = useRef(captureProcessedMicStream);
+  captureProcessedMicStreamRef.current = captureProcessedMicStream;
+
+  useEffect(() => {
+    const targetGain = percentToGain(
+      devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN
+    );
+
+    if (microphoneGainNodeRef.current) {
+      microphoneGainNodeRef.current.gain.value = targetGain;
+      return;
+    }
+
+    const producer = localAudioProducer.current;
+
+    if (!producer || producer.closed || targetGain === 1) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const rebuildMicForGain = async () => {
+      try {
+        voiceLogger.info('mic: rebuilding stream for input gain change', {
+          micInputGain: devices.micInputGain
+        });
+
+        const captured = await captureProcessedMicStream();
+
+        if (
+          cancelled ||
+          producer.closed ||
+          localAudioProducer.current !== producer
+        ) {
+          releaseCapturedMicResources(captured);
+          return;
+        }
+
+        captured.transmitTrack.enabled = !micMutedRef.current;
+
+        const replaced = await replaceLocalProducerTrack(
+          producer,
+          captured.transmitTrack
+        );
+
+        if (!replaced) {
+          releaseCapturedMicResources(captured);
+          voiceLogger.warn('mic: gain rebuild replaceTrack failed');
+          return;
+        }
+
+        cleanupMicProcessingResources();
+        applyCapturedMicResources(captured);
+      } catch (error) {
+        voiceLogger.error('mic: gain rebuild failed', error);
+      }
+    };
+
+    rebuildMicForGain();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyCapturedMicResources,
+    captureProcessedMicStream,
+    cleanupMicProcessingResources,
+    devices.micInputGain,
+    localAudioProducer,
+    releaseCapturedMicResources
+  ]);
 
   const startMicStream = useCallback(async () => {
     try {
@@ -999,23 +1078,32 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   ]);
 
   useEffect(() => {
-    if (prevMicrophoneIdRef.current === devices.microphoneId) return;
+    const targetMicrophoneId = devices.microphoneId;
 
-    prevMicrophoneIdRef.current = devices.microphoneId;
+    if (prevMicrophoneIdRef.current === targetMicrophoneId) return;
 
     const producer = localAudioProducer.current;
 
-    if (!producer || producer.closed) return;
+    if (!producer || producer.closed) {
+      prevMicrophoneIdRef.current = targetMicrophoneId;
+
+      if (micLostOnEndedRef.current && !micMutedRef.current) {
+        micLostOnEndedRef.current = false;
+        startMicStream();
+      }
+
+      return;
+    }
 
     let cancelled = false;
 
     const hotSwapMicDevice = async () => {
       try {
         voiceLogger.info('mic: hot-swapping device', {
-          deviceId: devices.microphoneId
+          deviceId: targetMicrophoneId
         });
 
-        const captured = await captureProcessedMicStream();
+        const captured = await captureProcessedMicStreamRef.current();
 
         if (
           cancelled ||
@@ -1039,6 +1127,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
           return;
         }
 
+        prevMicrophoneIdRef.current = targetMicrophoneId;
         cleanupMicProcessingResources();
         applyCapturedMicResources(captured);
 
@@ -1050,18 +1139,18 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       }
     };
 
-    void hotSwapMicDevice();
+    hotSwapMicDevice();
 
     return () => {
       cancelled = true;
     };
   }, [
     applyCapturedMicResources,
-    captureProcessedMicStream,
     cleanupMicProcessingResources,
     devices.microphoneId,
     localAudioProducer,
-    releaseCapturedMicResources
+    releaseCapturedMicResources,
+    startMicStream
   ]);
 
   const startWebcamStream = useCallback(async () => {
@@ -1215,34 +1304,36 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   }, [localVideoStream, setLocalVideoStream, localVideoProducer]);
 
   useEffect(() => {
-    if (prevWebcamIdRef.current === devices.webcamId) return;
+    const targetWebcamId = devices.webcamId;
 
-    prevWebcamIdRef.current = devices.webcamId;
+    if (prevWebcamIdRef.current === targetWebcamId) return;
 
     const producer = localVideoProducer.current;
 
-    if (!producer || producer.closed) return;
+    if (!producer || producer.closed) {
+      prevWebcamIdRef.current = targetWebcamId;
+      return;
+    }
 
     let cancelled = false;
 
     const hotSwapWebcamDevice = async () => {
       try {
+        const currentDevices = devicesRef.current;
         const hasSpecificWebcam =
-          !!devices?.webcamId && devices.webcamId !== 'default';
+          !!targetWebcamId && targetWebcamId !== 'default';
 
         const webcamConstraints: MediaStreamConstraints = {
           video: {
-            deviceId: hasSpecificWebcam
-              ? { exact: devices.webcamId }
-              : undefined,
-            frameRate: devices.webcamFramerate,
-            ...getResWidthHeight(devices?.webcamResolution)
+            deviceId: hasSpecificWebcam ? { exact: targetWebcamId } : undefined,
+            frameRate: currentDevices.webcamFramerate,
+            ...getResWidthHeight(currentDevices.webcamResolution)
           },
           audio: false
         };
 
         voiceLogger.info('webcam: hot-swapping device', {
-          deviceId: devices.webcamId
+          deviceId: targetWebcamId
         });
 
         const stream =
@@ -1269,6 +1360,8 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
           voiceLogger.warn('webcam: hot-swap replaceTrack failed');
           return;
         }
+
+        prevWebcamIdRef.current = targetWebcamId;
 
         localVideoStreamRef.current?.getTracks().forEach((track) => {
           if (track !== newVideoTrack) {
@@ -1297,18 +1390,12 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       }
     };
 
-    void hotSwapWebcamDevice();
+    hotSwapWebcamDevice();
 
     return () => {
       cancelled = true;
     };
-  }, [
-    devices.webcamFramerate,
-    devices.webcamId,
-    devices.webcamResolution,
-    localVideoProducer,
-    setLocalVideoStream
-  ]);
+  }, [devices.webcamId, localVideoProducer, setLocalVideoStream]);
 
   const stopScreenShareStream = useCallback(() => {
     voiceLogger.info('screen: stopping');

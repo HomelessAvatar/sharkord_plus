@@ -37,13 +37,16 @@ const useAudioElementRouting = (
   stream: MediaStream | undefined,
   effectiveGain: number,
   soundMuted: boolean,
-  playbackId: string | undefined
+  playbackId: string | undefined,
+  enabled: boolean
 ) => {
   const gainNodeRef = useRef<GainNode | null>(null);
   const latestGainRef = useRef(effectiveGain);
   latestGainRef.current = effectiveGain;
 
   useEffect(() => {
+    if (!enabled) return;
+
     const audioEl = audioRef.current;
 
     if (!stream || !audioEl) return;
@@ -59,12 +62,21 @@ const useAudioElementRouting = (
 
       audioEl.volume = Math.min(1, latestGainRef.current);
 
-      return;
+      return () => {
+        if (audioEl.srcObject === stream) {
+          audioEl.srcObject = null;
+        }
+      };
     }
 
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume().catch(() => {});
-    }
+    const resumeAudioContext = () => {
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    };
+
+    resumeAudioContext();
+    audioEl.addEventListener('play', resumeAudioContext);
 
     const source = audioCtx.createMediaStreamSource(stream);
     const gainNode = audioCtx.createGain();
@@ -91,15 +103,22 @@ const useAudioElementRouting = (
     audioEl.volume = 1;
 
     return () => {
+      audioEl.removeEventListener('play', resumeAudioContext);
       gainNodeRef.current = null;
       source.disconnect();
       gainNode.disconnect();
       compressor.disconnect();
       destination.disconnect();
+
+      if (audioEl.srcObject === destination.stream) {
+        audioEl.srcObject = null;
+      }
     };
-  }, [stream, audioRef]);
+  }, [enabled, stream, audioRef]);
 
   useEffect(() => {
+    if (!enabled) return;
+
     const audioEl = audioRef.current;
 
     if (!stream || !audioEl) return;
@@ -110,9 +129,11 @@ const useAudioElementRouting = (
     } else {
       audioEl.volume = Math.min(1, effectiveGain);
     }
-  }, [effectiveGain, stream, audioRef]);
+  }, [enabled, effectiveGain, stream, audioRef]);
 
   useEffect(() => {
+    if (!enabled) return;
+
     const audioEl = audioRef.current;
 
     if (!audioEl) return;
@@ -122,13 +143,25 @@ const useAudioElementRouting = (
     if (stream) {
       applyAudioOutputDevice(audioEl, playbackId);
     }
-  }, [soundMuted, playbackId, stream, audioRef]);
+  }, [enabled, soundMuted, playbackId, stream, audioRef]);
+};
+
+type TUseVoiceRefsOptions = {
+  attachAudio?: boolean;
+  attachScreenAudio?: boolean;
+  attachExternalAudio?: boolean;
 };
 
 const useVoiceRefs = (
   remoteId: number,
-  externalStream?: { pluginId: string; streamKey: string }
+  externalStream?: { pluginId: string; streamKey: string },
+  options: TUseVoiceRefsOptions = {}
 ) => {
+  const {
+    attachAudio = false,
+    attachScreenAudio = false,
+    attachExternalAudio = false
+  } = options;
   const isExternalStream = !!externalStream;
   const {
     remoteUserStreams,
@@ -230,7 +263,8 @@ const useVoiceRefs = (
     audioStream,
     userGain,
     ownVoiceState.soundMuted,
-    devices.playbackId
+    devices.playbackId,
+    attachAudio
   );
 
   useAudioElementRouting(
@@ -238,7 +272,8 @@ const useVoiceRefs = (
     screenShareAudioStream,
     userScreenGain,
     ownVoiceState.soundMuted,
-    devices.playbackId
+    devices.playbackId,
+    attachScreenAudio
   );
 
   useEffect(() => {
@@ -254,7 +289,8 @@ const useVoiceRefs = (
     externalAudioStream,
     externalGain,
     ownVoiceState.soundMuted,
-    devices.playbackId
+    devices.playbackId,
+    attachExternalAudio
   );
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { usePushToTalkActive } from '@/features/app/hooks';
+import { useCanHoldHotkeys, usePushToTalkActive } from '@/features/app/hooks';
 import { useCurrentVoiceChannelId } from '@/features/server/channels/hooks';
 import { ownVoiceStateSelector } from '@/features/server/voice/selectors';
 import { store } from '@/features/store';
@@ -14,7 +14,38 @@ type TUseVoiceHotkeysParams = {
   toggleSound: () => Promise<void>;
 };
 
+type TPushToMuteTransitionResult = {
+  mutedByPushToMute: boolean;
+  wantMicMuted?: boolean;
+};
+
 const MAX_RECONCILE_ATTEMPTS = 4;
+
+const getPushToMuteTransition = (
+  phase: THotkeyPhase,
+  currentMicMuted: boolean,
+  mutedByPushToMute: boolean
+): TPushToMuteTransitionResult => {
+  if (phase === 'down') {
+    if (!currentMicMuted) {
+      return {
+        mutedByPushToMute: true,
+        wantMicMuted: true
+      };
+    }
+
+    return { mutedByPushToMute };
+  }
+
+  if (mutedByPushToMute) {
+    return {
+      mutedByPushToMute: false,
+      wantMicMuted: false
+    };
+  }
+
+  return { mutedByPushToMute: false };
+};
 
 const useVoiceHotkeys = ({
   toggleMic,
@@ -23,6 +54,7 @@ const useVoiceHotkeys = ({
   const { t } = useTranslation('settings');
   const currentVoiceChannelId = useCurrentVoiceChannelId();
   const isPushToTalk = usePushToTalkActive();
+  const canHoldHotkeys = useCanHoldHotkeys();
 
   const toggleMicRef = useRef(toggleMic);
   const wantMicMutedRef = useRef(true);
@@ -99,23 +131,29 @@ const useVoiceHotkeys = ({
     [reconcileMic]
   );
 
+  useEffect(() => {
+    if (canHoldHotkeys || !mutedByPushToMuteRef.current) {
+      return;
+    }
+
+    mutedByPushToMuteRef.current = false;
+    wantMicMutedRef.current = false;
+    reconcileMic();
+  }, [canHoldHotkeys, reconcileMic]);
+
   const handlePushToMute = useCallback(
     (phase: THotkeyPhase) => {
-      if (phase === 'down') {
-        const { micMuted } = ownVoiceStateSelector(store.getState());
+      const { micMuted } = ownVoiceStateSelector(store.getState());
+      const next = getPushToMuteTransition(
+        phase,
+        micMuted,
+        mutedByPushToMuteRef.current
+      );
 
-        if (!micMuted) {
-          mutedByPushToMuteRef.current = true;
-          wantMicMutedRef.current = true;
-          reconcileMic();
-        }
+      mutedByPushToMuteRef.current = next.mutedByPushToMute;
 
-        return;
-      }
-
-      if (mutedByPushToMuteRef.current) {
-        mutedByPushToMuteRef.current = false;
-        wantMicMutedRef.current = false;
+      if (next.wantMicMuted !== undefined) {
+        wantMicMutedRef.current = next.wantMicMuted;
         reconcileMic();
       }
     },
@@ -157,8 +195,8 @@ const useVoiceHotkeys = ({
       mode: 'hold'
     },
     handlePushToMute,
-    !isPushToTalk
+    !isPushToTalk && canHoldHotkeys
   );
 };
 
-export { useVoiceHotkeys };
+export { getPushToMuteTransition, useVoiceHotkeys };

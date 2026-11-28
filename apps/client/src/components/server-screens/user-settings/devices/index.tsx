@@ -8,7 +8,7 @@ import {
   DEFAULT_MIC_INPUT_GAIN,
   MAX_MIC_INPUT_GAIN
 } from '@/components/voice-provider/helpers';
-import { useHotkeysEnabled } from '@/features/app/hooks';
+import { useHotkeysEnabled, useMicMode } from '@/features/app/hooks';
 import { useCurrentVoiceChannelId } from '@/features/server/channels/hooks';
 import { usePublicServerSettings } from '@/features/server/hooks';
 import { useOwnVoiceState } from '@/features/server/voice/hooks';
@@ -18,8 +18,14 @@ import {
   subscribeNoiseGateWorkletAvailability
 } from '@/helpers/audio-worklet/noise-gate-worklet';
 import { isDesktopApp } from '@/helpers/is-desktop-app';
+import { useHotkeyState } from '@/hooks/use-hotkeys';
 import { CoreHotkeyAction } from '@/lib/hotkeys/actions';
-import { NoiseSuppression, Resolution, type TDeviceSettings } from '@/types';
+import {
+  MicMode,
+  NoiseSuppression,
+  Resolution,
+  type TDeviceSettings
+} from '@/types';
 import {
   Alert,
   AlertDescription,
@@ -61,6 +67,19 @@ const Devices = memo(() => {
   const settings = usePublicServerSettings();
   const ownVoiceState = useOwnVoiceState();
   const hotkeysEnabled = useHotkeysEnabled();
+  const micMode = useMicMode();
+  const { status: hotkeyStatus, capabilities: hotkeyCapabilities } =
+    useHotkeyState();
+  const isPushToTalk = micMode === MicMode.PUSH_TO_TALK;
+  const bridgeCannotReleaseKeys =
+    hotkeyStatus === 'connected' && !hotkeyCapabilities.keyUp;
+  const pushToMuteDisabledReason = isPushToTalk
+    ? t('pushToMuteDisabledByPushToTalk')
+    : bridgeCannotReleaseKeys
+      ? isDesktopApp()
+        ? t('pushToMuteUnsupportedDesktop')
+        : t('pushToMuteUnsupported')
+      : undefined;
   const {
     devices,
     saveDevices,
@@ -101,6 +120,7 @@ const Devices = memo(() => {
     playbackId: values.playbackId,
     autoGainControl: !!values.autoGainControl,
     echoCancellation: !!values.echoCancellation,
+    micInputGain: values.micInputGain ?? DEFAULT_MIC_INPUT_GAIN,
     noiseSuppression: values.noiseSuppression,
     noiseGateEnabled: !!values.noiseGateEnabled,
     noiseGateThresholdDb:
@@ -412,7 +432,24 @@ const Devices = memo(() => {
           )}
         </Group>
 
-        {hotkeysEnabled && <MicModeGroup />}
+        {hotkeysEnabled && (
+          <>
+            <MicModeGroup />
+            {pushToMuteDisabledReason ? (
+              <Group
+                label={t('hotkeyPushToMute')}
+                description={pushToMuteDisabledReason}
+              >
+                {null}
+              </Group>
+            ) : (
+              <HotkeyBindGroup
+                actionId={CoreHotkeyAction.PUSH_TO_MUTE}
+                label={t('hotkeyPushToMute')}
+              />
+            )}
+          </>
+        )}
 
         <Group label={t('microphoneTestLabel')}>
           <div className="flex items-center gap-2">

@@ -10,7 +10,7 @@ import {
 } from '@sharkord/ui';
 import { Router, Volume2, VolumeX } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type TUserContextMenuProps = {
@@ -31,7 +31,7 @@ type TStreamContextMenuProps = {
   children: ReactNode;
 } & (TUserContextMenuProps | TExternalContextMenuProps);
 
-const StreamContextMenu = (props: TStreamContextMenuProps) => {
+const StreamContextMenu = memo((props: TStreamContextMenuProps) => {
   const { t } = useTranslation('sidebar');
 
   const { volume, isMuted, setVolume, toggleMute } = useStreamVolumeControl(
@@ -42,6 +42,13 @@ const StreamContextMenu = (props: TStreamContextMenuProps) => {
           pluginId: props.pluginId,
           streamKey: props.streamKey
         }
+  );
+
+  const handleVolumeChange = useCallback(
+    ([val]: number[]) => {
+      setVolume(val ?? 0);
+    },
+    [setVolume]
   );
 
   const header = useMemo(() => {
@@ -98,7 +105,7 @@ const StreamContextMenu = (props: TStreamContextMenuProps) => {
 
           <Slider
             value={[volume]}
-            onValueChange={([val]) => setVolume(val ?? 0)}
+            onValueChange={handleVolumeChange}
             min={0}
             max={MAX_VOLUME_PERCENT}
             step={1}
@@ -113,6 +120,6 @@ const StreamContextMenu = (props: TStreamContextMenuProps) => {
       </ContextMenuContent>
     </ContextMenu>
   );
-};
+});
 
 export { StreamContextMenu };

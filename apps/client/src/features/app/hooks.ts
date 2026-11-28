@@ -77,11 +77,17 @@ export const useMuteStreamAudioByDefault = () =>
 
 export const useHotkeysEnabled = () => useSelector(hotkeysEnabledSelector);
 
-export const usePushToTalkActive = () => {
-  const pushToTalkSelected = useSelector(pushToTalkSelectedSelector);
+export const useCanHoldHotkeys = () => {
   const { status, capabilities } = useHotkeyState();
 
-  return pushToTalkSelected && status === 'connected' && capabilities.keyUp;
+  return status === 'connected' && capabilities.keyUp;
+};
+
+export const usePushToTalkActive = () => {
+  const pushToTalkSelected = useSelector(pushToTalkSelectedSelector);
+  const canHoldHotkeys = useCanHoldHotkeys();
+
+  return pushToTalkSelected && canHoldHotkeys;
 };
 
 export const useMicMode = () => useSelector(micModeSelector);

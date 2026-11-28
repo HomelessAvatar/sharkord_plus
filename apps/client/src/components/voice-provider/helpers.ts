@@ -484,7 +484,7 @@ const resolveVolume = (
 ) => {
   const stored = volumes[key];
 
-  if (stored !== undefined) return stored;
+  if (stored !== undefined) return clampVolumePercent(stored);
 
   if (ownedKeys.has(key)) return 0;
 

@@ -1,3 +1,4 @@
+import { percentToGain } from '@/components/voice-provider/helpers';
 import {
   MICROPHONE_GATE_CLOSE_HOLD_MS,
   MICROPHONE_GATE_DEFAULT_THRESHOLD_DB,
@@ -25,6 +26,7 @@ type TUseMicrophoneTestParams = {
   playbackId: string | undefined;
   autoGainControl: boolean;
   echoCancellation: boolean;
+  micInputGain: number;
   noiseSuppression: NoiseSuppression;
   noiseGateEnabled: boolean;
   noiseGateThresholdDb: number;
@@ -70,6 +72,7 @@ const useMicrophoneTest = ({
   playbackId,
   autoGainControl,
   echoCancellation,
+  micInputGain,
   noiseSuppression,
   noiseGateEnabled,
   noiseGateThresholdDb
@@ -83,11 +86,13 @@ const useMicrophoneTest = ({
   const audioContextRef = useRef<AudioContext | null>(null);
   const nsAudioContextsRef = useRef<AudioContext[]>([]);
   const meterIntervalRef = useRef<number | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const meterWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
   const noiseGateWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
   const isTestRequestedRef = useRef(false);
   const testRequestIdRef = useRef(0);
   const audioLevelRef = useRef(0);
+  const micInputGainRef = useRef(micInputGain);
   const noiseGateEnabledRef = useRef(noiseGateEnabled);
   const noiseGateThresholdDbRef = useRef(
     clampMicrophoneDecibels(
@@ -156,6 +161,11 @@ const useMicrophoneTest = ({
       meterWorkletNodeRef.current = null;
     }
 
+    if (gainNodeRef.current) {
+      gainNodeRef.current.disconnect();
+      gainNodeRef.current = null;
+    }
+
     if (audioContextRef.current) {
       audioContextRef.current.close();
       audioContextRef.current = null;
@@ -208,6 +218,7 @@ const useMicrophoneTest = ({
       let audioContext: AudioContext | null = null;
       let destination: MediaStreamAudioDestinationNode | null = null;
       let audioElement: HTMLAudioElement | null = null;
+      let localGainNode: GainNode | null = null;
       let localMeterWorkletNode: AudioWorkletNode | null = null;
       let localNoiseGateWorkletNode: AudioWorkletNode | null = null;
 
@@ -244,6 +255,14 @@ const useMicrophoneTest = ({
           meterWorkletNodeRef.current.port.onmessage = null;
           meterWorkletNodeRef.current.disconnect();
           meterWorkletNodeRef.current = null;
+        }
+
+        if (localGainNode) {
+          localGainNode.disconnect();
+          localGainNode = null;
+        } else if (gainNodeRef.current) {
+          gainNodeRef.current.disconnect();
+          gainNodeRef.current = null;
         }
 
         if (audioContext) {
@@ -373,7 +392,12 @@ const useMicrophoneTest = ({
           }
         }
 
-        let currentAudioNode: AudioNode = source;
+        const gainNode = audioContext.createGain();
+        gainNode.gain.value = percentToGain(micInputGainRef.current);
+        localGainNode = gainNode;
+        source.connect(gainNode);
+
+        let currentAudioNode: AudioNode = gainNode;
 
         if (meterWorkletNode) {
           currentAudioNode.connect(meterWorkletNode);
@@ -385,7 +409,7 @@ const useMicrophoneTest = ({
           analyser.maxDecibels = ANALYZER_MAX_DECIBELS;
           analyser.smoothingTimeConstant = ANALYZER_SMOOTHING_TIME_CONSTANT;
 
-          source.connect(analyser);
+          currentAudioNode.connect(analyser);
         }
 
         if (noiseGateWorkletNode) {
@@ -419,6 +443,7 @@ const useMicrophoneTest = ({
 
         mediaStreamRef.current = stream;
         audioContextRef.current = audioContext;
+        gainNodeRef.current = gainNode;
         meterWorkletNodeRef.current = meterWorkletNode;
         noiseGateWorkletNodeRef.current = noiseGateWorkletNode;
 
@@ -505,6 +530,14 @@ const useMicrophoneTest = ({
     setIsTesting(false);
     cleanup();
   }, [cleanup]);
+
+  useEffect(() => {
+    micInputGainRef.current = micInputGain;
+
+    if (gainNodeRef.current) {
+      gainNodeRef.current.gain.value = percentToGain(micInputGain);
+    }
+  }, [micInputGain]);
 
   useEffect(() => {
     noiseGateEnabledRef.current = noiseGateEnabled;
