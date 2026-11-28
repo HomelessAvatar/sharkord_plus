@@ -1423,4 +1423,83 @@ describe('channels router', () => {
       expect(userPermissions.some((row) => row.userId === 2)).toBe(true);
     });
   });
+
+  describe('getMembers', () => {
+    test('should return all user IDs for a public channel', async () => {
+      const { caller } = await initTest(2);
+
+      const { memberIds } = await caller.channels.getMembers({
+        channelId: 1
+      });
+
+      expect(memberIds.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    });
+
+    test('should return only accessible user IDs for a private channel', async () => {
+      const { caller: owner } = await initTest(1);
+
+      // Channel 4 (Private Voice) has no grants, so only owner (1) has access
+      const privateVoice = await owner.channels.getMembers({
+        channelId: 4
+      });
+
+      expect(privateVoice.memberIds).toEqual([1]);
+
+      // Channel 5 (Restricted Text) grants default role VIEW_CHANNEL but denies user 2
+      const restrictedText = await owner.channels.getMembers({
+        channelId: 5
+      });
+
+      expect(restrictedText.memberIds.sort((a, b) => a - b)).toEqual([
+        1, 3, 4, 6, 7, 8
+      ]);
+      expect(restrictedText.memberIds).not.toContain(2);
+    });
+
+    test('should return only DM participants for a DM channel', async () => {
+      const { caller } = await initTest(3);
+
+      const { memberIds } = await caller.channels.getMembers({
+        channelId: 3
+      });
+
+      expect(memberIds.sort((a, b) => a - b)).toEqual([3, 4]);
+    });
+
+    test('should reject unauthorized user on private channel', async () => {
+      const { caller } = await initTest(2);
+
+      await expect(
+        caller.channels.getMembers({
+          channelId: 4
+        })
+      ).rejects.toThrow('Insufficient channel permissions');
+
+      await expect(
+        caller.channels.getMembers({
+          channelId: 5
+        })
+      ).rejects.toThrow('Insufficient channel permissions');
+    });
+
+    test('should reject non-member of a DM channel', async () => {
+      const { caller } = await initTest(2);
+
+      await expect(
+        caller.channels.getMembers({
+          channelId: 3
+        })
+      ).rejects.toThrow('You are not a participant in this DM channel');
+    });
+
+    test('should reject non-existent channelId with NOT_FOUND', async () => {
+      const { caller } = await initTest(1);
+
+      await expect(
+        caller.channels.getMembers({
+          channelId: 99999
+        })
+      ).rejects.toThrow('Channel not found');
+    });
+  });
 });

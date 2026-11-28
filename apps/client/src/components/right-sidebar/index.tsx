@@ -1,8 +1,16 @@
 import { PluginSlotRenderer } from '@/components/plugin-slot-renderer';
 import { ResizableSidebar } from '@/components/resizable-sidebar';
 import { UserAvatar } from '@/components/user-avatar';
+import { useSelectedDmChannelId } from '@/features/app/hooks';
+import {
+  useChannelById,
+  useChannelPermissionsById,
+  useSelectedChannelId
+} from '@/features/server/channels/hooks';
+import { useDmsOpen } from '@/features/server/hooks';
 import { useUsers } from '@/features/server/users/hooks';
 import { LocalStorageKey } from '@/helpers/storage';
+import { getTRPCClient } from '@/lib/trpc';
 import { cn } from '@/lib/utils';
 import {
   DELETED_USER_IDENTITY_AND_NAME,
@@ -10,7 +18,7 @@ import {
   TestId,
   UserStatus
 } from '@sharkord/shared';
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UserPopover } from '../user-popover';
 
@@ -62,10 +70,74 @@ const RightSidebar = memo(
   ({ className, isOpen = true }: TRightSidebarProps) => {
     const { t } = useTranslation('sidebar');
     const users = useUsers();
+    const dmsOpen = useDmsOpen();
+    const selectedDmChannelId = useSelectedDmChannelId();
+    const selectedChannelId = useSelectedChannelId();
+    const activeChannelId = dmsOpen ? selectedDmChannelId : selectedChannelId;
+    const activeChannel = useChannelById(activeChannelId ?? -1);
+    const channelPermissions = useChannelPermissionsById(
+      activeChannel?.id ?? -1
+    );
+    const [channelMembers, setChannelMembers] = useState<{
+      channelId: number;
+      ids: number[];
+    } | null>(null);
+
+    const isRestrictedChannel = Boolean(
+      activeChannel?.private || activeChannel?.isDm
+    );
+
+    useEffect(() => {
+      if (!activeChannel || !isRestrictedChannel) {
+        setChannelMembers(null);
+        return;
+      }
+
+      let cancelled = false;
+      const targetChannelId = activeChannel.id;
+
+      const fetchMembers = async () => {
+        try {
+          const trpc = getTRPCClient();
+          const { memberIds } = await trpc.channels.getMembers.query({
+            channelId: targetChannelId
+          });
+
+          if (!cancelled) {
+            setChannelMembers({
+              channelId: targetChannelId,
+              ids: memberIds
+            });
+          }
+        } catch {
+          // ignore transient reconnect or access errors; keep existing list
+        }
+      };
+
+      void fetchMembers();
+
+      return () => {
+        cancelled = true;
+      };
+    }, [activeChannel, isRestrictedChannel, channelPermissions]);
+
+    const memberIdSet = useMemo(() => {
+      if (
+        !isRestrictedChannel ||
+        !channelMembers ||
+        channelMembers.channelId !== activeChannel?.id
+      ) {
+        return null;
+      }
+
+      return new Set(channelMembers.ids);
+    }, [isRestrictedChannel, channelMembers, activeChannel?.id]);
 
     const { onlineUsers, offlineUsers, usersCount } = useMemo(() => {
       const filtered = users.filter(
-        (user) => user.name !== DELETED_USER_IDENTITY_AND_NAME
+        (user) =>
+          user.name !== DELETED_USER_IDENTITY_AND_NAME &&
+          (memberIdSet === null || memberIdSet.has(user.id))
       );
 
       const online: typeof filtered = [];
@@ -94,9 +166,9 @@ const RightSidebar = memo(
         offlineUsers: offlineSlice,
         usersCount: filtered.length
       };
-    }, [users]);
+    }, [users, memberIdSet]);
 
-    const hasHiddenUsers = users.length > MAX_USERS_TO_SHOW;
+    const hasHiddenUsers = usersCount > MAX_USERS_TO_SHOW;
 
     return (
       <ResizableSidebar
@@ -152,7 +224,7 @@ const RightSidebar = memo(
 
           {hasHiddenUsers && (
             <div className="text-xs text-muted-foreground px-2 py-1.5">
-              +{users.length - MAX_USERS_TO_SHOW} more...
+              +{usersCount - MAX_USERS_TO_SHOW} more...
             </div>
           )}
         </div>
