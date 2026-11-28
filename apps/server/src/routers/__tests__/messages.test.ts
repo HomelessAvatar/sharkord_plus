@@ -2771,4 +2771,117 @@ describe('messages router', () => {
       expect(seen[0]!.fileIds).toEqual([]);
     });
   });
+
+  describe('toggleMessagePin DM permissions', () => {
+    test('should allow DM participant with PIN_DM_MESSAGES (without PIN_MESSAGES) to pin and unpin a DM message', async () => {
+      const { caller } = await initTest(3);
+
+      await tdb.insert(rolePermissions).values({
+        roleId: 2,
+        permission: Permission.PIN_DM_MESSAGES,
+        createdAt: Date.now()
+      });
+
+      await caller.messages.togglePin({ messageId: 2 });
+
+      const pinned = await tdb
+        .select({
+          pinned: messages.pinned,
+          pinnedBy: messages.pinnedBy
+        })
+        .from(messages)
+        .where(eq(messages.id, 2))
+        .get();
+
+      expect(pinned?.pinned).toBe(true);
+      expect(pinned?.pinnedBy).toBe(3);
+
+      await caller.messages.togglePin({ messageId: 2 });
+
+      const unpinned = await tdb
+        .select({
+          pinned: messages.pinned,
+          pinnedBy: messages.pinnedBy
+        })
+        .from(messages)
+        .where(eq(messages.id, 2))
+        .get();
+
+      expect(unpinned?.pinned).toBe(false);
+      expect(unpinned?.pinnedBy).toBeNull();
+    });
+
+    test('should reject DM participant who only has PIN_MESSAGES (without PIN_DM_MESSAGES)', async () => {
+      const { caller } = await initTest(3);
+
+      await tdb.insert(rolePermissions).values({
+        roleId: 2,
+        permission: Permission.PIN_MESSAGES,
+        createdAt: Date.now()
+      });
+
+      await expect(caller.messages.togglePin({ messageId: 2 })).rejects.toThrow(
+        'Insufficient permissions'
+      );
+
+      const message = await tdb
+        .select({ pinned: messages.pinned })
+        .from(messages)
+        .where(eq(messages.id, 2))
+        .get();
+
+      expect(message?.pinned).toBe(false);
+    });
+
+    test('should reject non-member of DM even with PIN_DM_MESSAGES', async () => {
+      // User 2 is not a participant in DM channel 3 (message 2)
+      const { caller } = await initTest(2);
+
+      await tdb.insert(rolePermissions).values({
+        roleId: 2,
+        permission: Permission.PIN_DM_MESSAGES,
+        createdAt: Date.now()
+      });
+
+      await expect(caller.messages.togglePin({ messageId: 2 })).rejects.toThrow(
+        'You are not a participant in this DM channel'
+      );
+    });
+
+    test('should preserve non-DM PIN_MESSAGES behavior and reject PIN_DM_MESSAGES-only user in non-DM channel', async () => {
+      const { caller: caller1 } = await initTest(1);
+      const { caller: caller2 } = await initTest(2);
+
+      const messageId = await sendMessage(caller1, {
+        channelId: 1,
+        content: 'non-dm pin test'
+      });
+
+      await tdb.insert(rolePermissions).values({
+        roleId: 2,
+        permission: Permission.PIN_DM_MESSAGES,
+        createdAt: Date.now()
+      });
+
+      await expect(caller2.messages.togglePin({ messageId })).rejects.toThrow(
+        'Insufficient permissions'
+      );
+
+      await tdb.insert(rolePermissions).values({
+        roleId: 2,
+        permission: Permission.PIN_MESSAGES,
+        createdAt: Date.now()
+      });
+
+      await caller2.messages.togglePin({ messageId });
+
+      const pinned = await tdb
+        .select({ pinned: messages.pinned })
+        .from(messages)
+        .where(eq(messages.id, messageId))
+        .get();
+
+      expect(pinned?.pinned).toBe(true);
+    });
+  });
 });

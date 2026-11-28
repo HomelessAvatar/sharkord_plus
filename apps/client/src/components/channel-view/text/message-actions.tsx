@@ -10,6 +10,7 @@ import {
 import { openThreadSidebar } from '@/features/app/actions';
 import { useIsShiftHeld } from '@/features/app/hooks';
 import { requestConfirmation } from '@/features/dialogs/actions';
+import { useChannelById } from '@/features/server/channels/hooks';
 import { useCustomEmojis } from '@/features/server/emojis/hooks';
 import { getTRPCClient } from '@/lib/trpc';
 import { Permission, PluginSlot, TestId } from '@sharkord/shared';
@@ -87,6 +88,7 @@ const MessageActions = memo(
     onReply
   }: TMessageActionsProps) => {
     const { t } = useTranslation();
+    const channel = useChannelById(channelId);
     const { recentEmojis } = useRecentEmojis();
     const customEmojis = useCustomEmojis();
 
@@ -206,7 +208,13 @@ const MessageActions = memo(
           </>
         )}
         {!disablePin && (
-          <Protect permission={Permission.PIN_MESSAGES}>
+          <Protect
+            permission={
+              channel?.isDm
+                ? Permission.PIN_DM_MESSAGES
+                : Permission.PIN_MESSAGES
+            }
+          >
             <IconButton
               size="sm"
               variant="ghost"
