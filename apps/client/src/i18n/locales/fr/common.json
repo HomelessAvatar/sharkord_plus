@@ -166,6 +166,7 @@
   "tapToReturn": "Appuyez pour revenir",
   "activeVoice": "Vocal connecté",
   "addAttachment": "Ajouter une pièce jointe",
-  "removeAttachment": "Supprimer la pièce jointe",
-  "cancelEdit": "Annuler"
+  "cancelEdit": "Annuler",
+  "maxAttachmentsReached": "Vous pouvez joindre au maximum {{max}} fichier(s) par message.",
+  "uploadingFilesWithSize": "Envoi des fichiers ({{size}})"
 }

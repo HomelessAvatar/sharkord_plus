@@ -166,6 +166,7 @@
   "tapToReturn": "Нажмите, чтобы вернуться",
   "activeVoice": "Голос подключен",
   "addAttachment": "Добавить вложение",
-  "removeAttachment": "Удалить вложение",
-  "cancelEdit": "Отмена"
+  "cancelEdit": "Отмена",
+  "maxAttachmentsReached": "К сообщению можно прикрепить не более {{max}} файл(ов).",
+  "uploadingFilesWithSize": "Загрузка файлов ({{size}})"
 }

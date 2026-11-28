@@ -130,21 +130,29 @@ const MessageEditInline = memo(
       async (fileId: string) => {
         removeFile(fileId);
 
-        const trpc = getTRPCClient();
+        try {
+          const trpc = getTRPCClient();
 
-        await trpc.files.deleteTemporary.mutate({ fileId }).catch(() => {});
+          await trpc.files.deleteTemporary.mutate({ fileId });
+        } catch {
+          // ignore cleanup failure
+        }
       },
       [removeFile]
     );
 
     const handleCancel = useCallback(() => {
       if (files.length > 0) {
-        const trpc = getTRPCClient();
+        try {
+          const trpc = getTRPCClient();
 
-        for (const file of files) {
-          trpc.files.deleteTemporary
-            .mutate({ fileId: file.id })
-            .catch(() => {});
+          for (const file of files) {
+            trpc.files.deleteTemporary
+              .mutate({ fileId: file.id })
+              .catch(() => {});
+          }
+        } catch {
+          // ignore cleanup failure
         }
       }
 
@@ -165,9 +173,7 @@ const MessageEditInline = memo(
           files.length > 0 &&
           remainingAttachmentCount > Math.max(0, maxFilesPerMessage)
         ) {
-          toast.error(
-            `You can attach at most ${maxFilesPerMessage} file(s) per message.`
-          );
+          toast.error(t('maxAttachmentsReached', { max: maxFilesPerMessage }));
 
           return;
         }
@@ -186,10 +192,11 @@ const MessageEditInline = memo(
           return;
         }
 
-        const trpc = getTRPCClient();
         setSaving(true);
 
         try {
+          const trpc = getTRPCClient();
+
           await trpc.messages.edit.mutate({
             messageId: message.id,
             content: prepareMessageHtml(contentToSend),
@@ -240,7 +247,7 @@ const MessageEditInline = memo(
         {uploading && (
           <div className="flex items-center gap-2 px-1">
             <div className="text-xs text-muted-foreground">
-              Uploading files ({filesize(uploadingSize)})
+              {t('uploadingFilesWithSize', { size: filesize(uploadingSize) })}
               {uploadSpeed > 0 && ` - ${filesize(uploadSpeed)}/s`}
             </div>
             <Spinner size="xxs" />

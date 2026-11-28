@@ -166,6 +166,7 @@
   "formatCodeBlock": "Kod bloğu",
   "playVideo": "Videoyu oynat",
   "addAttachment": "Ek ekle",
-  "removeAttachment": "Eki kaldır",
-  "cancelEdit": "İptal"
+  "cancelEdit": "İptal",
+  "maxAttachmentsReached": "Mesaj başına en fazla {{max}} dosya ekleyebilirsiniz.",
+  "uploadingFilesWithSize": "Dosyalar yükleniyor ({{size}})"
 }

@@ -166,6 +166,7 @@
   "formatCodeBlock": "Code block",
   "playVideo": "Play video",
   "addAttachment": "Add attachment",
-  "removeAttachment": "Remove attachment",
-  "cancelEdit": "Cancel"
+  "cancelEdit": "Cancel",
+  "maxAttachmentsReached": "You can attach at most {{max}} file(s) per message.",
+  "uploadingFilesWithSize": "Uploading files ({{size}})"
 }

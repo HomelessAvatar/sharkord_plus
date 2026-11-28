@@ -166,6 +166,7 @@
   "tapToReturn": "点击返回",
   "activeVoice": "语音已连接",
   "addAttachment": "添加附件",
-  "removeAttachment": "移除附件",
-  "cancelEdit": "取消"
+  "cancelEdit": "取消",
+  "maxAttachmentsReached": "每条消息最多可附加 {{max}} 个文件。",
+  "uploadingFilesWithSize": "正在上传文件 ({{size}})"
 }

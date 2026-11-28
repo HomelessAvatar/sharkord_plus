@@ -166,6 +166,7 @@
   "tapToReturn": "Klepnutím se vrátíte",
   "activeVoice": "Hlas připojen",
   "addAttachment": "Přidat přílohu",
-  "removeAttachment": "Odebrat přílohu",
-  "cancelEdit": "Zrušit"
+  "cancelEdit": "Zrušit",
+  "maxAttachmentsReached": "Ke zprávě můžete připojit nejvýše {{max}} soubor(ů).",
+  "uploadingFilesWithSize": "Nahrávání souborů ({{size}})"
 }
