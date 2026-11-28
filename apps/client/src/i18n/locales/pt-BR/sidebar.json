@@ -91,6 +91,7 @@
   "statusIdle": "Ausente",
   "statusDnd": "Não perturbe",
   "statusInvisible": "Invisível",
+  "statusOffline": "Offline",
   "setStatus": "Definir status",
   "failedUpdateStatus": "Falha ao atualizar o status"
 }

@@ -2526,7 +2526,7 @@ describe('plugins router', () => {
     });
 
     test('should reject a user that does not exist', async () => {
-      await expect(editProfile({ userId: 9999, name: 'x' })).rejects.toThrow(
+      await expect(editProfile({ userId: 9999, name: 'xy' })).rejects.toThrow(
         'User not found'
       );
     });

@@ -91,6 +91,7 @@
   "statusIdle": "Nečinný",
   "statusDnd": "Nerušit",
   "statusInvisible": "Neviditelný",
+  "statusOffline": "Offline",
   "setStatus": "Nastavit stav",
   "failedUpdateStatus": "Nepodařilo se aktualizovat stav"
 }

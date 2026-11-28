@@ -91,6 +91,7 @@
   "statusIdle": "离开",
   "statusDnd": "请勿打扰",
   "statusInvisible": "隐身",
+  "statusOffline": "离线",
   "setStatus": "设置状态",
   "failedUpdateStatus": "更新状态失败"
 }

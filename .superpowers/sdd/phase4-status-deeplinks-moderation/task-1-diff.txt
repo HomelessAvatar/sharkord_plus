@@ -1,0 +1,1277 @@
+﻿=== Commits ===
+f15fa214 feat(users): add DND and Invisible user statuses with status switcher (#912)
+=== Diff Stat ===
+ .../src/components/left-sidebar/user-control.tsx   | 124 ++++++++++++++++++++-
+ apps/client/src/components/right-sidebar/index.tsx |   3 +-
+ .../server-settings/users/table-user.tsx           |   3 +-
+ apps/client/src/components/user-status/index.tsx   |   4 +-
+ apps/client/src/features/server/users/actions.ts   |   2 +-
+ apps/client/src/features/server/users/selectors.ts |   8 +-
+ apps/client/src/helpers/sounds.ts                  |   6 +
+ apps/client/src/i18n/locales/cs/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/en/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/es/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/fr/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/it/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/pt-BR/sidebar.json    |   8 +-
+ apps/client/src/i18n/locales/ru/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/tr/sidebar.json       |   8 +-
+ apps/client/src/i18n/locales/zh/sidebar.json       |   8 +-
+ apps/client/src/lib/notifications/index.ts         |  10 +-
+ apps/server/src/routers/__tests__/users.test.ts    | 102 +++++++++++++++++
+ apps/server/src/routers/others/join.ts             |  20 +++-
+ apps/server/src/routers/users/events.ts            |  51 ++++++++-
+ apps/server/src/routers/users/index.ts             |   2 +
+ apps/server/src/routers/users/set-status.ts        |  50 +++++++++
+ apps/server/src/utils/trpc.ts                      |   2 +-
+ apps/server/src/utils/wss.ts                       |  37 +++++-
+ packages/shared/src/types.ts                       |   2 +
+ 25 files changed, 462 insertions(+), 36 deletions(-)
+=== Full Diff ===
+diff --git a/apps/client/src/components/left-sidebar/user-control.tsx b/apps/client/src/components/left-sidebar/user-control.tsx
+index 9cdcae69..23d54dd8 100644
+--- a/apps/client/src/components/left-sidebar/user-control.tsx
++++ b/apps/client/src/components/left-sidebar/user-control.tsx
+@@ -1,36 +1,125 @@
+ import { openServerScreen } from '@/features/server-screens/actions';
+ import { useCurrentVoiceChannelId } from '@/features/server/channels/hooks';
+ import { useChannelCan } from '@/features/server/hooks';
+ import { useOwnPublicUser } from '@/features/server/users/hooks';
+ import { useVoice } from '@/features/server/voice/hooks';
++import { getTRPCClient } from '@/lib/trpc';
+ import { cn } from '@/lib/utils';
+-import { ChannelPermission, TestId } from '@sharkord/shared';
+-import { Button } from '@sharkord/ui';
+-import { HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-react';
++import {
++  ChannelPermission,
++  getTrpcError,
++  TestId,
++  UserStatus
++} from '@sharkord/shared';
++import {
++  Button,
++  DropdownMenu,
++  DropdownMenuContent,
++  DropdownMenuItem,
++  DropdownMenuLabel,
++  DropdownMenuSeparator,
++  DropdownMenuTrigger
++} from '@sharkord/ui';
++import {
++  ChevronUp,
++  HeadphoneOff,
++  Headphones,
++  Mic,
++  MicOff,
++  Settings
++} from 'lucide-react';
+ import { memo, useCallback } from 'react';
+ import { useTranslation } from 'react-i18next';
++import { toast } from 'sonner';
+ import { ServerScreen } from '../server-screens/screens';
+ import { UserAvatar } from '../user-avatar';
+ import { UserPopover } from '../user-popover';
++import { UserStatusBadge } from '../user-status';
++
++const SELECTABLE_STATUSES = [
++  UserStatus.ONLINE,
++  UserStatus.IDLE,
++  UserStatus.DND,
++  UserStatus.INVISIBLE
++] as const;
++
++type TStatusMenuItemProps = {
++  status: UserStatus;
++  label: string;
++  isSelected: boolean;
++  onSelect: (status: UserStatus) => void;
++};
++
++const StatusMenuItem = memo(
++  ({ status, label, isSelected, onSelect }: TStatusMenuItemProps) => {
++    const handleClick = useCallback(() => {
++      onSelect(status);
++    }, [onSelect, status]);
++
++    return (
++      <DropdownMenuItem
++        onClick={handleClick}
++        className={cn(
++          'flex items-center gap-2 cursor-pointer',
++          isSelected && 'bg-accent'
++        )}
++      >
++        <UserStatusBadge status={status} className="h-2.5 w-2.5" />
++        <span>{label}</span>
++      </DropdownMenuItem>
++    );
++  }
++);
+ 
+ const UserControl = memo(() => {
+   const { t } = useTranslation('sidebar');
+   const ownPublicUser = useOwnPublicUser();
+   const currentVoiceChannelId = useCurrentVoiceChannelId();
+   const { ownVoiceState, toggleMic, toggleSound } = useVoice();
+   const channelCan = useChannelCan(currentVoiceChannelId);
+ 
+   const handleSettingsClick = useCallback(() => {
+     openServerScreen(ServerScreen.USER_SETTINGS);
+   }, []);
+ 
++  const handleStatusChange = useCallback(
++    async (status: UserStatus) => {
++      try {
++        const trpc = getTRPCClient();
++
++        await trpc.users.setStatus.mutate({ status });
++      } catch (error) {
++        toast.error(getTrpcError(error, t('failedUpdateStatus')));
++      }
++    },
++    [t]
++  );
++
++  const getStatusLabel = useCallback(
++    (status: UserStatus | undefined) => {
++      switch (status) {
++        case UserStatus.ONLINE:
++          return t('statusOnline');
++        case UserStatus.IDLE:
++          return t('statusIdle');
++        case UserStatus.DND:
++          return t('statusDnd');
++        case UserStatus.INVISIBLE:
++          return t('statusInvisible');
++        default:
++          return status ?? UserStatus.OFFLINE;
++      }
++    },
++    [t]
++  );
++
+   let micTitle = ownVoiceState.micMuted ? t('unmuteMic') : t('muteMic');
+ 
+   if (ownVoiceState.serverMuted) {
+     micTitle = t('common:mutedByModerator');
+   }
+ 
+   if (!ownPublicUser) return null;
+ 
+   return (
+     <div className="flex items-center justify-between h-14 px-2 bg-muted/20 border-t border-border">
+@@ -39,29 +128,54 @@ const UserControl = memo(() => {
+           <UserAvatar
+             userId={ownPublicUser.id}
+             className="h-8 w-8 flex-shrink-0"
+             showUserPopover={false}
+           />
+           <div className="flex flex-col min-w-0 flex-1">
+             <span className="text-sm font-medium text-foreground truncate">
+               {ownPublicUser.name}
+             </span>
+             <div className="flex items-center space-x-1">
+-              <span className="text-xs text-muted-foreground capitalize">
+-                {ownPublicUser.status}
++              <span className="text-xs text-muted-foreground">
++                {getStatusLabel(ownPublicUser.status)}
+               </span>
+             </div>
+           </div>
+         </div>
+       </UserPopover>
+ 
+       <div className="flex items-center space-x-0.5">
++        <DropdownMenu>
++          <DropdownMenuTrigger asChild>
++            <Button
++              variant="ghost"
++              size="icon"
++              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted/50"
++              title={t('setStatus')}
++            >
++              <ChevronUp className="h-4 w-4" />
++            </Button>
++          </DropdownMenuTrigger>
++          <DropdownMenuContent align="end" side="top">
++            <DropdownMenuLabel>{t('setStatus')}</DropdownMenuLabel>
++            <DropdownMenuSeparator />
++            {SELECTABLE_STATUSES.map((status) => (
++              <StatusMenuItem
++                key={status}
++                status={status}
++                label={getStatusLabel(status)}
++                isSelected={ownPublicUser.status === status}
++                onSelect={handleStatusChange}
++              />
++            ))}
++          </DropdownMenuContent>
++        </DropdownMenu>
+         <Button
+           variant="ghost"
+           size="icon"
+           className={cn(
+             'h-8 w-8 hover:bg-muted/50',
+             ownVoiceState.micMuted
+               ? 'text-red-500 hover:text-red-400 bg-red-500/10 hover:bg-red-500/20'
+               : 'text-muted-foreground hover:text-foreground'
+           )}
+           onClick={toggleMic}
+diff --git a/apps/client/src/components/right-sidebar/index.tsx b/apps/client/src/components/right-sidebar/index.tsx
+index 28c87dee..ca372e4a 100644
+--- a/apps/client/src/components/right-sidebar/index.tsx
++++ b/apps/client/src/components/right-sidebar/index.tsx
+@@ -139,21 +139,22 @@ const RightSidebar = memo(
+           user.name !== DELETED_USER_IDENTITY_AND_NAME &&
+           (memberIdSet === null || memberIdSet.has(user.id))
+       );
+ 
+       const online: typeof filtered = [];
+       const offline: typeof filtered = [];
+ 
+       filtered.forEach((user) => {
+         if (
+           user.status === UserStatus.ONLINE ||
+-          user.status === UserStatus.IDLE
++          user.status === UserStatus.IDLE ||
++          user.status === UserStatus.DND
+         ) {
+           online.push(user);
+         } else {
+           offline.push(user);
+         }
+       });
+ 
+       const onlineSlice = online.slice(0, MAX_USERS_TO_SHOW);
+       const remainingSlots = Math.max(
+         0,
+diff --git a/apps/client/src/components/server-screens/server-settings/users/table-user.tsx b/apps/client/src/components/server-screens/server-settings/users/table-user.tsx
+index aca6ede8..48d541b3 100644
+--- a/apps/client/src/components/server-screens/server-settings/users/table-user.tsx
++++ b/apps/client/src/components/server-screens/server-settings/users/table-user.tsx
+@@ -96,21 +96,22 @@ const TableUser = memo(({ user, refetch }: TTableUserProps) => {
+               addSuffix: true,
+               locale: dateLocale
+             })}
+           </span>
+         </div>
+ 
+         <div className="flex items-center gap-1.5 text-muted-foreground">
+           <span
+             className={cn('capitalize text-xs', {
+               'text-green-500': status === UserStatus.ONLINE,
+-              'text-yellow-500': status === UserStatus.IDLE
++              'text-yellow-500': status === UserStatus.IDLE,
++              'text-red-500': status === UserStatus.DND
+             })}
+           >
+             {status}
+           </span>
+           {user.sessionCount > 1 && (
+             <Tooltip
+               content={t('usersSessionCount', { count: user.sessionCount })}
+             >
+               <span className="flex items-center gap-0.5 text-xs">
+                 <MonitorSmartphone className="h-3 w-3" />
+diff --git a/apps/client/src/components/user-status/index.tsx b/apps/client/src/components/user-status/index.tsx
+index 26d6eb84..3fb216e5 100644
+--- a/apps/client/src/components/user-status/index.tsx
++++ b/apps/client/src/components/user-status/index.tsx
+@@ -9,18 +9,20 @@ type TUserStatusBadgeProps = {
+ 
+ const UserStatusBadge = memo(({ status, className }: TUserStatusBadgeProps) => {
+   return (
+     <div
+       data-testid={TestId.USER_STATUS}
+       data-status={status}
+       className={cn(
+         'h-3 w-3 rounded-full border-2 border-card',
+         status === UserStatus.ONLINE && 'bg-green-500',
+         status === UserStatus.IDLE && 'bg-yellow-500',
+-        status === UserStatus.OFFLINE && 'bg-gray-500',
++        status === UserStatus.DND && 'bg-red-500',
++        (status === UserStatus.OFFLINE || status === UserStatus.INVISIBLE) &&
++          'bg-gray-500',
+         className
+       )}
+     />
+   );
+ });
+ 
+ export { UserStatusBadge };
+diff --git a/apps/client/src/features/server/users/actions.ts b/apps/client/src/features/server/users/actions.ts
+index 49872845..0e4e0b47 100644
+--- a/apps/client/src/features/server/users/actions.ts
++++ b/apps/client/src/features/server/users/actions.ts
+@@ -22,15 +22,15 @@ export const reassignUser = (userId: number, targetUser: number) => {
+   store.dispatch(
+     serverSliceActions.reassignUser({ userId, deletedUserId: targetUser })
+   );
+ };
+ 
+ export const handleUserJoin = (user: TJoinedPublicUser) => {
+   const state = store.getState();
+   const foundUser = userByIdSelector(state, user.id);
+ 
+   if (foundUser) {
+-    updateUser(user.id, { ...user, status: UserStatus.ONLINE });
++    updateUser(user.id, { ...user, status: user.status ?? UserStatus.ONLINE });
+   } else {
+     addUser(user);
+   }
+ };
+diff --git a/apps/client/src/features/server/users/selectors.ts b/apps/client/src/features/server/users/selectors.ts
+index f314ef42..08b42c3b 100644
+--- a/apps/client/src/features/server/users/selectors.ts
++++ b/apps/client/src/features/server/users/selectors.ts
+@@ -3,38 +3,40 @@ import { createSelector } from '@reduxjs/toolkit';
+ import {
+   DELETED_USER_IDENTITY_AND_NAME,
+   UserStatus,
+   type TJoinedPublicUser
+ } from '@sharkord/shared';
+ import { createCachedSelector } from 're-reselect';
+ 
+ const STATUS_ORDER: Record<string, number> = {
+   online: 0,
+   idle: 1,
+-  offline: 2
++  dnd: 2,
++  invisible: 3,
++  offline: 4
+ };
+ 
+ export const ownUserIdSelector = (state: IRootState) => state.server.ownUserId;
+ 
+ export const usersSelector = createSelector(
+   (state: IRootState) => state.server.users,
+   (users) => {
+     return [...users].sort((a, b) => {
+       const aBanned = Boolean(a.banned);
+       const bBanned = Boolean(b.banned);
+ 
+       if (aBanned !== bBanned) {
+         return aBanned ? 1 : -1;
+       }
+ 
+-      const aStatus = STATUS_ORDER[String(a.status ?? UserStatus.OFFLINE)] ?? 3;
+-      const bStatus = STATUS_ORDER[String(b.status ?? UserStatus.OFFLINE)] ?? 3;
++      const aStatus = STATUS_ORDER[String(a.status ?? UserStatus.OFFLINE)] ?? 5;
++      const bStatus = STATUS_ORDER[String(b.status ?? UserStatus.OFFLINE)] ?? 5;
+ 
+       if (aStatus !== bStatus) {
+         return aStatus - bStatus;
+       }
+ 
+       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+     });
+   }
+ );
+ 
+diff --git a/apps/client/src/helpers/sounds.ts b/apps/client/src/helpers/sounds.ts
+index 3391e8ca..046d7e8b 100644
+--- a/apps/client/src/helpers/sounds.ts
++++ b/apps/client/src/helpers/sounds.ts
+@@ -1,16 +1,18 @@
+ import {
+   messageSentSoundSelector,
+   notificationSoundsSelector
+ } from '@/features/app/selectors';
+ import { SoundType } from '@/features/server/types';
++import { ownUserSelector } from '@/features/server/users/selectors';
+ import { store } from '@/features/store';
++import { UserStatus } from '@sharkord/shared';
+ 
+ let audioCtx: AudioContext;
+ let hasAudioContext = false;
+ let pendingAudioContext: Promise<AudioContext | null> | null = null;
+ 
+ const SOUNDS_VOLUME = 2;
+ 
+ const ALL_SOUND_TYPES = Object.values(SoundType);
+ 
+ const createAudioContext = (): AudioContext | null => {
+@@ -496,20 +498,24 @@ const sfxRemoteUserStoppedScreenshare = () => {
+ 
+   osc2.connect(gain2).connect(audioCtx.destination);
+   osc2.start(now() + 0.05);
+   osc2.stop(now() + 0.2);
+ };
+ 
+ const getSoundTypes = () => ALL_SOUND_TYPES;
+ 
+ const playSound = async (type: SoundType) => {
+   const state = store.getState();
++  const ownUser = ownUserSelector(state);
++
++  if (ownUser?.status === UserStatus.DND) return;
++
+   const notificationSounds = notificationSoundsSelector(state);
+   const messageSentSound = messageSentSoundSelector(state);
+ 
+   if (!notificationSounds) return;
+ 
+   if (type === SoundType.MESSAGE_SENT && !messageSentSound) return;
+ 
+   try {
+     const ctx = await ensureAudioContextRunning();
+ 
+diff --git a/apps/client/src/i18n/locales/cs/sidebar.json b/apps/client/src/i18n/locales/cs/sidebar.json
+index cd245c30..f5672d1a 100644
+--- a/apps/client/src/i18n/locales/cs/sidebar.json
++++ b/apps/client/src/i18n/locales/cs/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Zrušit ztlumení kanálu",
+   "threads": "Vlákna",
+   "openThreads": "Otevřít vlákna",
+   "closeThreads": "Zavřít vlákna",
+   "noFollowedThreads": "Zde se zobrazí vlákna, která sledujete",
+   "failedLoadThreads": "Nepodařilo se načíst vlákna",
+   "loadMoreThreads": "Načíst další",
+   "closeConversation": "Zavřít konverzaci",
+   "couldNotCloseDM": "Nepodařilo se zavřít přímou zprávu",
+   "online": "Online — {{count}}",
+-  "offline": "Offline — {{count}}"
++  "offline": "Offline — {{count}}",
++  "statusOnline": "Online",
++  "statusIdle": "Nečinný",
++  "statusDnd": "Nerušit",
++  "statusInvisible": "Neviditelný",
++  "setStatus": "Nastavit stav",
++  "failedUpdateStatus": "Nepodařilo se aktualizovat stav"
+ }
+diff --git a/apps/client/src/i18n/locales/en/sidebar.json b/apps/client/src/i18n/locales/en/sidebar.json
+index 658f492e..02fa3666 100644
+--- a/apps/client/src/i18n/locales/en/sidebar.json
++++ b/apps/client/src/i18n/locales/en/sidebar.json
+@@ -79,12 +79,18 @@
+   "noiseSuppression": "Noise suppression",
+   "muteChannel": "Mute Channel",
+   "unmuteChannel": "Unmute Channel",
+   "threads": "Threads",
+   "openThreads": "Open Threads",
+   "closeThreads": "Close Threads",
+   "noFollowedThreads": "Threads you follow will show up here",
+   "failedLoadThreads": "Failed to load threads",
+   "loadMoreThreads": "Load more",
+   "closeConversation": "Close conversation",
+-  "couldNotCloseDM": "Could not close direct message"
++  "couldNotCloseDM": "Could not close direct message",
++  "statusOnline": "Online",
++  "statusIdle": "Idle",
++  "statusDnd": "Do Not Disturb",
++  "statusInvisible": "Invisible",
++  "setStatus": "Set Status",
++  "failedUpdateStatus": "Failed to update status"
+ }
+diff --git a/apps/client/src/i18n/locales/es/sidebar.json b/apps/client/src/i18n/locales/es/sidebar.json
+index 1b69d584..39505433 100644
+--- a/apps/client/src/i18n/locales/es/sidebar.json
++++ b/apps/client/src/i18n/locales/es/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Dejar de silenciar canal",
+   "threads": "Hilos",
+   "openThreads": "Abrir hilos",
+   "closeThreads": "Cerrar hilos",
+   "noFollowedThreads": "Los hilos que sigues aparecerán aquí",
+   "failedLoadThreads": "No se pudieron cargar los hilos",
+   "loadMoreThreads": "Cargar más",
+   "closeConversation": "Cerrar conversación",
+   "couldNotCloseDM": "No se pudo cerrar el mensaje directo",
+   "online": "En línea — {{count}}",
+-  "offline": "Desconectado — {{count}}"
++  "offline": "Desconectado — {{count}}",
++  "statusOnline": "En línea",
++  "statusIdle": "Ausente",
++  "statusDnd": "No molestar",
++  "statusInvisible": "Invisible",
++  "setStatus": "Establecer estado",
++  "failedUpdateStatus": "Error al actualizar el estado"
+ }
+diff --git a/apps/client/src/i18n/locales/fr/sidebar.json b/apps/client/src/i18n/locales/fr/sidebar.json
+index 76b615e1..d926c7f5 100644
+--- a/apps/client/src/i18n/locales/fr/sidebar.json
++++ b/apps/client/src/i18n/locales/fr/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Réactiver le salon",
+   "threads": "Fils",
+   "openThreads": "Ouvrir les fils",
+   "closeThreads": "Fermer les fils",
+   "noFollowedThreads": "Les fils que vous suivez apparaîtront ici",
+   "failedLoadThreads": "Impossible de charger les fils",
+   "loadMoreThreads": "Charger plus",
+   "closeConversation": "Fermer la conversation",
+   "couldNotCloseDM": "Impossible de fermer le message privé",
+   "online": "En ligne — {{count}}",
+-  "offline": "Hors ligne — {{count}}"
++  "offline": "Hors ligne — {{count}}",
++  "statusOnline": "En ligne",
++  "statusIdle": "Inactif",
++  "statusDnd": "Ne pas déranger",
++  "statusInvisible": "Invisible",
++  "setStatus": "Définir le statut",
++  "failedUpdateStatus": "Échec de la mise à jour du statut"
+ }
+diff --git a/apps/client/src/i18n/locales/it/sidebar.json b/apps/client/src/i18n/locales/it/sidebar.json
+index 6c363553..a0fbe8e4 100644
+--- a/apps/client/src/i18n/locales/it/sidebar.json
++++ b/apps/client/src/i18n/locales/it/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Riattiva canale",
+   "threads": "Thread",
+   "openThreads": "Apri thread",
+   "closeThreads": "Chiudi thread",
+   "noFollowedThreads": "I thread che segui appariranno qui",
+   "failedLoadThreads": "Impossibile caricare i thread",
+   "loadMoreThreads": "Carica altri",
+   "closeConversation": "Chiudi conversazione",
+   "couldNotCloseDM": "Impossibile chiudere il messaggio diretto",
+   "online": "Online — {{count}}",
+-  "offline": "Offline — {{count}}"
++  "offline": "Offline — {{count}}",
++  "statusOnline": "Online",
++  "statusIdle": "Inattivo",
++  "statusDnd": "Non disturbare",
++  "statusInvisible": "Invisibile",
++  "setStatus": "Imposta stato",
++  "failedUpdateStatus": "Impossibile aggiornare lo stato"
+ }
+diff --git a/apps/client/src/i18n/locales/pt-BR/sidebar.json b/apps/client/src/i18n/locales/pt-BR/sidebar.json
+index a4e87162..1686d037 100644
+--- a/apps/client/src/i18n/locales/pt-BR/sidebar.json
++++ b/apps/client/src/i18n/locales/pt-BR/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Reativar canal",
+   "threads": "Tópicos",
+   "openThreads": "Abrir tópicos",
+   "closeThreads": "Fechar tópicos",
+   "noFollowedThreads": "Os tópicos que você segue aparecerão aqui",
+   "failedLoadThreads": "Falha ao carregar os tópicos",
+   "loadMoreThreads": "Carregar mais",
+   "closeConversation": "Fechar conversa",
+   "couldNotCloseDM": "Não foi possível fechar a mensagem direta",
+   "online": "Online — {{count}}",
+-  "offline": "Offline — {{count}}"
++  "offline": "Offline — {{count}}",
++  "statusOnline": "Online",
++  "statusIdle": "Ausente",
++  "statusDnd": "Não perturbe",
++  "statusInvisible": "Invisível",
++  "setStatus": "Definir status",
++  "failedUpdateStatus": "Falha ao atualizar o status"
+ }
+diff --git a/apps/client/src/i18n/locales/ru/sidebar.json b/apps/client/src/i18n/locales/ru/sidebar.json
+index c63c5b07..f9ebcb2f 100644
+--- a/apps/client/src/i18n/locales/ru/sidebar.json
++++ b/apps/client/src/i18n/locales/ru/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "Включить звук канала",
+   "threads": "Ветки",
+   "openThreads": "Открыть ветки",
+   "closeThreads": "Закрыть ветки",
+   "noFollowedThreads": "Здесь появятся ветки, которые вы отслеживаете",
+   "failedLoadThreads": "Не удалось загрузить ветки",
+   "loadMoreThreads": "Загрузить ещё",
+   "closeConversation": "Закрыть беседу",
+   "couldNotCloseDM": "Не удалось закрыть личное сообщение",
+   "online": "В сети — {{count}}",
+-  "offline": "Не в сети — {{count}}"
++  "offline": "Не в сети — {{count}}",
++  "statusOnline": "В сети",
++  "statusIdle": "Неактивен",
++  "statusDnd": "Не беспокоить",
++  "statusInvisible": "Невидимый",
++  "setStatus": "Установить статус",
++  "failedUpdateStatus": "Не удалось обновить статус"
+ }
+diff --git a/apps/client/src/i18n/locales/tr/sidebar.json b/apps/client/src/i18n/locales/tr/sidebar.json
+index 0052f6af..2c44cc15 100644
+--- a/apps/client/src/i18n/locales/tr/sidebar.json
++++ b/apps/client/src/i18n/locales/tr/sidebar.json
+@@ -79,12 +79,18 @@
+   "noiseSuppression": "Gürültü bastırma",
+   "muteChannel": "Kanalı Sustur",
+   "unmuteChannel": "Kanalın Sesini Aç",
+   "threads": "Konular",
+   "openThreads": "Konuları Aç",
+   "closeThreads": "Konuları Kapat",
+   "noFollowedThreads": "Takip ettiğiniz konular burada görünecek",
+   "failedLoadThreads": "Konular yüklenemedi",
+   "loadMoreThreads": "Daha fazla yükle",
+   "closeConversation": "Konuşmayı kapat",
+-  "couldNotCloseDM": "Doğrudan mesaj kapatılamadı"
++  "couldNotCloseDM": "Doğrudan mesaj kapatılamadı",
++  "statusOnline": "Çevrimiçi",
++  "statusIdle": "Boşta",
++  "statusDnd": "Rahatsız Etmeyin",
++  "statusInvisible": "Görünmez",
++  "setStatus": "Durum Ayarla",
++  "failedUpdateStatus": "Durum güncellenemedi"
+ }
+diff --git a/apps/client/src/i18n/locales/zh/sidebar.json b/apps/client/src/i18n/locales/zh/sidebar.json
+index c7afd468..e31eee77 100644
+--- a/apps/client/src/i18n/locales/zh/sidebar.json
++++ b/apps/client/src/i18n/locales/zh/sidebar.json
+@@ -79,12 +79,18 @@
+   "unmuteChannel": "取消静音频道",
+   "threads": "话题",
+   "openThreads": "打开话题",
+   "closeThreads": "关闭话题",
+   "noFollowedThreads": "你关注的话题会显示在这里",
+   "failedLoadThreads": "加载话题失败",
+   "loadMoreThreads": "加载更多",
+   "closeConversation": "关闭会话",
+   "couldNotCloseDM": "无法关闭私信",
+   "online": "在线 — {{count}}",
+-  "offline": "离线 — {{count}}"
++  "offline": "离线 — {{count}}",
++  "statusOnline": "在线",
++  "statusIdle": "离开",
++  "statusDnd": "请勿打扰",
++  "statusInvisible": "隐身",
++  "setStatus": "设置状态",
++  "failedUpdateStatus": "更新状态失败"
+ }
+diff --git a/apps/client/src/lib/notifications/index.ts b/apps/client/src/lib/notifications/index.ts
+index fd0840e6..fe36f3aa 100644
+--- a/apps/client/src/lib/notifications/index.ts
++++ b/apps/client/src/lib/notifications/index.ts
+@@ -1,25 +1,33 @@
++import { ownUserSelector } from '@/features/server/users/selectors';
++import { store } from '@/features/store';
+ import { isDesktopApp } from '@/helpers/is-desktop-app';
+-import type { TAppNotification } from '@sharkord/shared';
++import { UserStatus, type TAppNotification } from '@sharkord/shared';
+ import { desktopNotifier } from './desktop-notifier';
+ import type { TNotificationClickListener, TNotifier } from './types';
+ import { webNotifier } from './web-notifier';
+ 
+ const getNotifier = (): TNotifier => {
+   if (isDesktopApp()) {
+     return desktopNotifier;
+   }
+ 
+   return webNotifier;
+ };
+ 
+ export const notify = (notification: TAppNotification) => {
++  const ownUser = ownUserSelector(store.getState());
++
++  if (ownUser?.status === UserStatus.DND) {
++    return;
++  }
++
+   const notifier = getNotifier();
+ 
+   notifier.show(notification);
+ };
+ 
+ export const requestNotificationPermission = () => {
+   const notifier = getNotifier();
+ 
+   return notifier.requestPermission();
+ };
+diff --git a/apps/server/src/routers/__tests__/users.test.ts b/apps/server/src/routers/__tests__/users.test.ts
+index bc913d6d..208eaea6 100644
+--- a/apps/server/src/routers/__tests__/users.test.ts
++++ b/apps/server/src/routers/__tests__/users.test.ts
+@@ -1,18 +1,19 @@
+ import {
+   DELETED_USER_IDENTITY_AND_NAME,
+   DisconnectCode,
+   OWNER_ROLE_ID,
+   Permission,
+   ServerEvents,
+   UploadHeaders,
+   UploadPurpose,
++  UserStatus,
+   type TTempFile
+ } from '@sharkord/shared';
+ import { describe, expect, test } from 'bun:test';
+ import { and, eq } from 'drizzle-orm';
+ import jwt from 'jsonwebtoken';
+ import {
+   createFakeSocket,
+   getCaller,
+   getMockedToken,
+   initTest,
+@@ -28,20 +29,21 @@ import {
+   logins,
+   messageReactions,
+   messages,
+   rolePermissions,
+   roles,
+   settings,
+   userRoles,
+   users
+ } from '../../db/schema';
+ import { pubsub } from '../../utils/pubsub';
++import { getStatusById } from '../../utils/wss';
+ 
+ const revokeFromDefaultRole = async (permission: Permission) =>
+   tdb
+     .delete(rolePermissions)
+     .where(
+       and(
+         eq(rolePermissions.roleId, 2),
+         eq(rolePermissions.permission, permission)
+       )
+     );
+@@ -2181,11 +2183,111 @@ describe('users router', () => {
+       const allUsers = await caller.users.getAll();
+ 
+       expect(userInfo.user).not.toHaveProperty('oidcSub');
+       expect(JSON.stringify(allUsers)).not.toContain('some-provider-subject');
+ 
+       for (const user of allUsers) {
+         expect(user).not.toHaveProperty('oidcSub');
+       }
+     });
+   });
++
++  describe('setStatus', () => {
++    test('should allow authenticated user to set status to ONLINE, IDLE, DND, and INVISIBLE', async () => {
++      const { caller } = await initTest(1, { socket: createFakeSocket() });
++      await initTest(2, { socket: createFakeSocket() });
++
++      const selfEvents: string[] = [];
++      const otherEvents: string[] = [];
++
++      const selfSub = pubsub
++        .subscribeFor(1, ServerEvents.USER_UPDATE)
++        .subscribe({
++          next: (user) => {
++            if (user.id === 1 && user.status) selfEvents.push(user.status);
++          }
++        });
++      const otherSub = pubsub
++        .subscribeFor(2, ServerEvents.USER_UPDATE)
++        .subscribe({
++          next: (user) => {
++            if (user.id === 1 && user.status) otherEvents.push(user.status);
++          }
++        });
++
++      try {
++        await caller.users.setStatus({ status: UserStatus.IDLE });
++        expect(getStatusById(1, 1)).toBe(UserStatus.IDLE);
++        expect(getStatusById(1, 2)).toBe(UserStatus.IDLE);
++
++        await caller.users.setStatus({ status: UserStatus.DND });
++        expect(getStatusById(1, 1)).toBe(UserStatus.DND);
++        expect(getStatusById(1, 2)).toBe(UserStatus.DND);
++
++        await caller.users.setStatus({ status: UserStatus.INVISIBLE });
++        expect(getStatusById(1, 1)).toBe(UserStatus.INVISIBLE);
++        expect(getStatusById(1, 2)).toBe(UserStatus.OFFLINE);
++
++        await caller.users.setStatus({ status: UserStatus.ONLINE });
++        expect(getStatusById(1, 1)).toBe(UserStatus.ONLINE);
++        expect(getStatusById(1, 2)).toBe(UserStatus.ONLINE);
++
++        expect(selfEvents).toEqual([
++          UserStatus.IDLE,
++          UserStatus.DND,
++          UserStatus.INVISIBLE,
++          UserStatus.ONLINE
++        ]);
++        expect(otherEvents).toEqual([
++          UserStatus.IDLE,
++          UserStatus.DND,
++          UserStatus.OFFLINE,
++          UserStatus.ONLINE
++        ]);
++      } finally {
++        selfSub.unsubscribe();
++        otherSub.unsubscribe();
++      }
++    });
++
++    test('should reject setting status to OFFLINE directly', async () => {
++      const { caller } = await initTest(1, { socket: createFakeSocket() });
++
++      await expect(
++        caller.users.setStatus({ status: UserStatus.OFFLINE })
++      ).rejects.toThrow();
++    });
++
++    test('should mask INVISIBLE as OFFLINE in joinServer for other users and not broadcast USER_JOIN', async () => {
++      const { caller: user1Caller } = await initTest(1, {
++        socket: createFakeSocket()
++      });
++
++      await user1Caller.users.setStatus({ status: UserStatus.INVISIBLE });
++
++      const user2Join = await initTest(2, { socket: createFakeSocket() });
++      const user1InUser2List = user2Join.initialData.users.find(
++        (u) => u.id === 1
++      );
++      expect(user1InUser2List?.status).toBe(UserStatus.OFFLINE);
++
++      // Reconnecting as user 1 should return INVISIBLE for self and not broadcast ONLINE to user 2
++      const leakedJoins: string[] = [];
++      const joinSub = pubsub.subscribe(ServerEvents.USER_JOIN).subscribe({
++        next: (user) => {
++          if (user.id === 1 && user.status) leakedJoins.push(user.status);
++        }
++      });
++
++      try {
++        const user1Rejoin = await initTest(1, { socket: createFakeSocket() });
++        const user1InOwnList = user1Rejoin.initialData.users.find(
++          (u) => u.id === 1
++        );
++        expect(user1InOwnList?.status).toBe(UserStatus.INVISIBLE);
++        expect(leakedJoins).toEqual([]);
++      } finally {
++        joinSub.unsubscribe();
++      }
++    });
++  });
+ });
+diff --git a/apps/server/src/routers/others/join.ts b/apps/server/src/routers/others/join.ts
+index fec9a013..590ec968 100644
+--- a/apps/server/src/routers/others/join.ts
++++ b/apps/server/src/routers/others/join.ts
+@@ -27,20 +27,21 @@ import { resolveSessionLocation } from '../../helpers/resolve-session-location';
+ import { safeCompare } from '../../helpers/safe-compare';
+ import { shouldAskServerPassword } from '../../helpers/should-ask-server-password';
+ import { logger } from '../../logger';
+ import { pluginManager } from '../../plugins';
+ import { eventBus } from '../../plugins/event-bus';
+ import { enqueueActivityLog } from '../../queues/activity-log';
+ import { enqueueLogin } from '../../queues/logins';
+ import { VoiceRuntime } from '../../runtimes/voice';
+ import { invariant } from '../../utils/invariant';
+ import { publicProcedure } from '../../utils/trpc';
++import { getUserPreferredStatus } from '../../utils/wss';
+ 
+ const joinServerRoute = publicProcedure
+   .meta({ rateLimit: RateLimiter.JOIN_SERVER })
+   .input(
+     z.object({
+       handshakeHash: z.string(),
+       password: z.string().optional(),
+       locale: zLocale.optional(),
+       clientVersion: z.string().max(32).optional()
+     })
+@@ -137,39 +138,48 @@ const joinServerRoute = publicProcedure
+ 
+     const followedThreads = await getFollowedThreadsForUser(
+       ctx.user.id,
+       channelsForUser.map(({ id }) => id)
+     );
+ 
+     const showWelcomeDialog = settings.showWelcomeDialog && !hasJoinedBefore;
+ 
+     const processedPublicUsers = publicUsers.map((u) => ({
+       ...u,
+-      status: ctx.getStatusById(u.id),
++      status: ctx.getStatusById(u.id, ctx.user.id),
+       _identity: undefined // remove identity before sending to client
+     }));
+ 
+     const foundPublicUser = processedPublicUsers.find(
+       (u) => u.id === ctx.user.id
+     );
+ 
+     invariant(foundPublicUser, {
+       code: 'NOT_FOUND',
+       message: 'User not present in public users'
+     });
+ 
+     logger.info('%s joined the server', ctx.user.name);
+ 
+-    ctx.pubsub.publish(ServerEvents.USER_JOIN, {
+-      ...foundPublicUser,
+-      status: UserStatus.ONLINE
+-    });
++    const preferredStatus = getUserPreferredStatus(ctx.user.id);
++
++    if (preferredStatus === UserStatus.INVISIBLE) {
++      ctx.pubsub.publishFor(ctx.user.id, ServerEvents.USER_JOIN, {
++        ...foundPublicUser,
++        status: UserStatus.INVISIBLE
++      });
++    } else {
++      ctx.pubsub.publish(ServerEvents.USER_JOIN, {
++        ...foundPublicUser,
++        status: preferredStatus
++      });
++    }
+ 
+     if (connectionInfo?.ip) {
+       ctx.saveUserIp(ctx.user.id, connectionInfo.ip);
+     }
+ 
+     const visibleChannelIds = new Set(channelsForUser.map(({ id }) => id));
+     const voiceMap = VoiceRuntime.getVoiceMap(visibleChannelIds);
+     const externalStreamsMap =
+       VoiceRuntime.getExternalStreamsMap(visibleChannelIds);
+ 
+diff --git a/apps/server/src/routers/users/events.ts b/apps/server/src/routers/users/events.ts
+index d8eb7365..fe520674 100644
+--- a/apps/server/src/routers/users/events.ts
++++ b/apps/server/src/routers/users/events.ts
+@@ -1,23 +1,66 @@
+-import { ServerEvents } from '@sharkord/shared';
++import { ServerEvents, type TJoinedPublicUser } from '@sharkord/shared';
++import { observable } from '@trpc/server/observable';
+ import { protectedProcedure } from '../../utils/trpc';
+ 
+ const onUserJoinRoute = protectedProcedure.subscription(async ({ ctx }) => {
+-  return ctx.pubsub.subscribe(ServerEvents.USER_JOIN);
++  return observable<TJoinedPublicUser>((observer) => {
++    const globalSub = ctx.pubsub.subscribe(ServerEvents.USER_JOIN).subscribe({
++      next: (data) => observer.next(data)
++    });
++    const userSub = ctx.pubsub
++      .subscribeFor(ctx.userId, ServerEvents.USER_JOIN)
++      .subscribe({
++        next: (data) => observer.next(data)
++      });
++
++    return () => {
++      globalSub.unsubscribe();
++      userSub.unsubscribe();
++    };
++  });
+ });
+ 
+ const onUserLeaveRoute = protectedProcedure.subscription(async ({ ctx }) => {
+-  return ctx.pubsub.subscribe(ServerEvents.USER_LEAVE);
++  return observable<number>((observer) => {
++    const globalSub = ctx.pubsub.subscribe(ServerEvents.USER_LEAVE).subscribe({
++      next: (data) => observer.next(data)
++    });
++    const userSub = ctx.pubsub
++      .subscribeFor(ctx.userId, ServerEvents.USER_LEAVE)
++      .subscribe({
++        next: (data) => observer.next(data)
++      });
++
++    return () => {
++      globalSub.unsubscribe();
++      userSub.unsubscribe();
++    };
++  });
+ });
+ 
+ const onUserUpdateRoute = protectedProcedure.subscription(async ({ ctx }) => {
+-  return ctx.pubsub.subscribe(ServerEvents.USER_UPDATE);
++  return observable<TJoinedPublicUser>((observer) => {
++    const globalSub = ctx.pubsub.subscribe(ServerEvents.USER_UPDATE).subscribe({
++      next: (data) => observer.next(data)
++    });
++    const userSub = ctx.pubsub
++      .subscribeFor(ctx.userId, ServerEvents.USER_UPDATE)
++      .subscribe({
++        next: (data) => observer.next(data)
++      });
++
++    return () => {
++      globalSub.unsubscribe();
++      userSub.unsubscribe();
++    };
++  });
+ });
+ 
+ const onUserCreateRoute = protectedProcedure.subscription(async ({ ctx }) => {
+   return ctx.pubsub.subscribe(ServerEvents.USER_CREATE);
+ });
+ 
+ const onUserDeleteRoute = protectedProcedure.subscription(async ({ ctx }) => {
+   return ctx.pubsub.subscribe(ServerEvents.USER_DELETE);
+ });
+ 
+diff --git a/apps/server/src/routers/users/index.ts b/apps/server/src/routers/users/index.ts
+index 181b8f44..4700f3bc 100644
+--- a/apps/server/src/routers/users/index.ts
++++ b/apps/server/src/routers/users/index.ts
+@@ -13,33 +13,35 @@ import {
+   onUserJoinRoute,
+   onUserLeaveRoute,
+   onUserUpdateRoute
+ } from './events';
+ import { getOwnSessionsRoute } from './get-own-sessions';
+ import { getUserInfoRoute } from './get-user-info';
+ import { getUserSessionsRoute } from './get-user-sessions';
+ import { getUsersRoute } from './get-users';
+ import { kickRoute } from './kick';
+ import { removeRoleRoute } from './remove-role';
++import { setStatusRoute } from './set-status';
+ import { syncUsersRoute } from './sync-users';
+ import { unbanRoute } from './unban';
+ import { updatePasswordRoute } from './update-password';
+ import { updateUserRoute } from './update-user';
+ 
+ export const usersRouter = t.router({
+   changeAvatar: changeAvatarRoute,
+   changeBanner: changeBannerRoute,
+   addRole: addRoleRoute,
+   removeRole: removeRoleRoute,
+   sync: syncUsersRoute,
+   update: updateUserRoute,
+   updatePassword: updatePasswordRoute,
++  setStatus: setStatusRoute,
+   getInfo: getUserInfoRoute,
+   getSessions: getUserSessionsRoute,
+   getOwnSessions: getOwnSessionsRoute,
+   getAll: getUsersRoute,
+   kick: kickRoute,
+   disconnectSession: disconnectSessionRoute,
+   disconnectOwnSession: disconnectOwnSessionRoute,
+   ban: banRoute,
+   unban: unbanRoute,
+   delete: deleteUserRoute,
+diff --git a/apps/server/src/routers/users/set-status.ts b/apps/server/src/routers/users/set-status.ts
+new file mode 100644
+index 00000000..c019bb4b
+--- /dev/null
++++ b/apps/server/src/routers/users/set-status.ts
+@@ -0,0 +1,50 @@
++import { ServerEvents, UserStatus } from '@sharkord/shared';
++import { z } from 'zod';
++import { getPublicUserById } from '../../db/queries/users';
++import { invariant } from '../../utils/invariant';
++import { protectedProcedure } from '../../utils/trpc';
++import { getOnlineUserIds, setUserPreferredStatus } from '../../utils/wss';
++
++const setStatusRoute = protectedProcedure
++  .input(
++    z.object({
++      status: z.nativeEnum(UserStatus).refine((s) => s !== UserStatus.OFFLINE)
++    })
++  )
++  .mutation(async ({ input, ctx }) => {
++    const publicUser = await getPublicUserById(ctx.user.id);
++
++    invariant(publicUser, {
++      code: 'NOT_FOUND',
++      message: 'User not found'
++    });
++
++    setUserPreferredStatus(ctx.user.id, input.status);
++
++    ctx.pubsub.publishFor(ctx.user.id, ServerEvents.USER_UPDATE, {
++      ...publicUser,
++      status: input.status
++    });
++
++    const otherOnlineUserIds = getOnlineUserIds().filter(
++      (id) => id !== ctx.user.id
++    );
++
++    if (otherOnlineUserIds.length > 0) {
++      const visibleStatus =
++        input.status === UserStatus.INVISIBLE
++          ? UserStatus.OFFLINE
++          : input.status;
++
++      ctx.pubsub.publishFor(otherOnlineUserIds, ServerEvents.USER_UPDATE, {
++        ...publicUser,
++        status: visibleStatus
++      });
++    }
++
++    return {
++      status: input.status
++    };
++  });
++
++export { setStatusRoute };
+diff --git a/apps/server/src/utils/trpc.ts b/apps/server/src/utils/trpc.ts
+index 3a3ff59d..7bfae867 100644
+--- a/apps/server/src/utils/trpc.ts
++++ b/apps/server/src/utils/trpc.ts
+@@ -38,21 +38,21 @@ export type Context = {
+   ) => Promise<void>;
+   hasChannelPermission: (
+     channelId: number,
+     targetPermission: ChannelPermission
+   ) => Promise<boolean>;
+   needsChannelPermission: (
+     channelId: number,
+     targetPermission: ChannelPermission
+   ) => Promise<void>;
+   getOwnWs: () => WebSocket | undefined;
+-  getStatusById: (userId: number) => UserStatus;
++  getStatusById: (userId: number, viewerUserId?: number) => UserStatus;
+   setWsUserId: (userId: number) => void;
+   getUserWs: (userId: number) => WebSocket[];
+   getConnectionInfo: () => TConnectionInfo | undefined;
+   throwValidationError: (field: string, message: string) => never;
+   saveUserIp: (userId: number, ip: string) => Promise<void>;
+ };
+ 
+ type TMeta = {
+   rateLimit?: RateLimiter;
+ };
+diff --git a/apps/server/src/utils/wss.ts b/apps/server/src/utils/wss.ts
+index 91b35005..8e2ee9c2 100644
+--- a/apps/server/src/utils/wss.ts
++++ b/apps/server/src/utils/wss.ts
+@@ -33,40 +33,64 @@ import type { Context } from './trpc';
+ 
+ let wss: WebSocketServer | undefined;
+ 
+ const KEEP_ALIVE_PING_MS = 30_000;
+ const KEEP_ALIVE_PONG_WAIT_MS = 10_000;
+ 
+ const usersIpMap = new Map<number, string>();
+ 
+ const userSockets = new Map<number, Set<WebSocket>>();
+ 
++const userPreferredStatus = new Map<number, UserStatus>();
++
++const setUserPreferredStatus = (userId: number, status: UserStatus): void => {
++  userPreferredStatus.set(userId, status);
++};
++
++const getUserPreferredStatus = (userId: number): UserStatus =>
++  userPreferredStatus.get(userId) ?? UserStatus.ONLINE;
++
++const getStatusById = (userId: number, viewerUserId?: number): UserStatus => {
++  if (!userSockets.has(userId)) {
++    return UserStatus.OFFLINE;
++  }
++
++  const preferred = getUserPreferredStatus(userId);
++
++  if (preferred === UserStatus.INVISIBLE) {
++    return viewerUserId === userId ? UserStatus.INVISIBLE : UserStatus.OFFLINE;
++  }
++
++  return preferred;
++};
++
+ const trackUserSocket = (userId: number, ws: WebSocket) => {
+   const sockets = userSockets.get(userId) ?? new Set<WebSocket>();
+ 
+   sockets.add(ws);
+   userSockets.set(userId, sockets);
+ };
+ 
+ const untrackUserSocket = (userId: number, ws: WebSocket) => {
+   const sockets = userSockets.get(userId);
+ 
+   if (!sockets) return;
+ 
+   sockets.delete(ws);
+ 
+   if (sockets.size === 0) userSockets.delete(userId);
+ };
+ 
+ const clearUserSocketsForTests = () => {
+   userSockets.clear();
+   usersIpMap.clear();
++  userPreferredStatus.clear();
+ };
+ 
+ const getUserIp = (userId: number): string | undefined => {
+   return usersIpMap.get(userId);
+ };
+ 
+ const disconnectUser = (
+   userId: number,
+   code: DisconnectCode,
+   reason?: string
+@@ -142,23 +166,20 @@ const createContext = async ({
+   const getOwnWs = () => ws;
+ 
+   const getUserWs = (userId: number) => {
+     const sockets = userSockets.get(userId);
+ 
+     if (!sockets) return [];
+ 
+     return Array.from(sockets);
+   };
+ 
+-  const getStatusById = (userId: number) =>
+-    userSockets.has(userId) ? UserStatus.ONLINE : UserStatus.OFFLINE;
+-
+   const setWsUserId = (userId: number) => {
+     if (!ws) return;
+ 
+     ws.userId = userId;
+     trackUserSocket(userId, ws);
+   };
+ 
+   const getConnectionInfo = () => getWsInfo(ws, req);
+ 
+   const needsPermission = async (
+@@ -246,21 +267,26 @@ const handleSocketClose = async (ws: WebSocket) => {
+     // only mark as offline when there are no other active sessions
+     if (hasOtherSessions) {
+       return;
+     }
+ 
+     const user = await getUserById(userId);
+ 
+     if (!user) return;
+ 
+     usersIpMap.delete(user.id);
+-    pubsub.publish(ServerEvents.USER_LEAVE, user.id);
++
++    if (getUserPreferredStatus(user.id) === UserStatus.INVISIBLE) {
++      pubsub.publishFor(user.id, ServerEvents.USER_LEAVE, user.id);
++    } else {
++      pubsub.publish(ServerEvents.USER_LEAVE, user.id);
++    }
+ 
+     eventBus.emit('user:left', {
+       userId: user.id,
+       username: user.name
+     });
+ 
+     logger.info('%s left the server', user.name);
+ 
+     enqueueActivityLog({
+       type: ActivityLogType.USER_LEFT,
+@@ -343,15 +369,18 @@ const createWsServer = async (server: http.Server) => {
+   });
+ };
+ 
+ export {
+   clearUserSocketsForTests,
+   createContext,
+   createWsServer,
+   disconnectUser,
+   getOnlineUserIds,
+   getOnlineUserIdsByIp,
++  getStatusById,
+   getUserIp,
++  getUserPreferredStatus,
+   getUserWsCount,
+   handleSocketClose,
++  setUserPreferredStatus,
+   trackUserSocket
+ };
+diff --git a/packages/shared/src/types.ts b/packages/shared/src/types.ts
+index 18cf755c..95c476e7 100644
+--- a/packages/shared/src/types.ts
++++ b/packages/shared/src/types.ts
+@@ -101,20 +101,22 @@ export type TMessageOpenGraphMetadata = {
+   videos?: string[];
+   favicons?: string[];
+ };
+ 
+ export type TMessageMetadata =
+   TMessageMediaMetadata | TMessageOpenGraphMetadata;
+ 
+ export enum UserStatus {
+   ONLINE = 'online',
+   IDLE = 'idle',
++  DND = 'dnd',
++  INVISIBLE = 'invisible',
+   OFFLINE = 'offline'
+ }
+ 
+ export type TOwnUser = WithOptional<TUser, 'identity'>;
+ 
+ export type TConnectionParams = {
+   token: string;
+ };
+ 
+ export type TUserSessionLocation = {

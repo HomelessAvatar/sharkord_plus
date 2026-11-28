@@ -9,11 +9,11 @@ import { useDateLocale } from '@/hooks/use-date-locale';
 import { getTRPCClient } from '@/lib/trpc';
 import {
   DELETED_USER_IDENTITY_AND_NAME,
+  getTrpcError,
   Permission,
   PluginSlot,
   TestId,
-  UserStatus,
-  getTrpcError
+  UserStatus
 } from '@sharkord/shared';
 import { IconButton } from '@sharkord/ui';
 import { format } from 'date-fns';
@@ -26,6 +26,7 @@ import { RoleBadge } from '../role-badge';
 import { UserAvatar } from '../user-avatar';
 import { UserBanner } from '../user-banner';
 import { UserStatusBadge } from '../user-status';
+import { getStatusLabelKey } from '../user-status/helpers';
 
 type TUserPopoverContentProps = {
   userId: number;
@@ -113,8 +114,8 @@ const UserPopoverContent = memo(({ userId }: TUserPopoverContentProps) => {
                 status={user.status || UserStatus.OFFLINE}
                 className="h-3 w-3"
               />
-              <span className="text-xs text-muted-foreground capitalize">
-                {user.status || UserStatus.OFFLINE}
+              <span className="text-xs text-muted-foreground">
+                {t(getStatusLabelKey(user.status))}
               </span>
             </div>
           </div>

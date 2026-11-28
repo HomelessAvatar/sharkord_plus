@@ -1,7 +1,7 @@
 import {
   DELETED_USER_IDENTITY_AND_NAME,
   HEX_COLOR_REGEX,
-  MAX_USER_NAME_LENGTH,
+  validateUsername,
   type TBeforeProfileUpdatePayload,
   type TBeforeProfileUpdateUpdate
 } from '@sharkord/shared';
@@ -17,12 +17,25 @@ import { invariant } from '../utils/invariant';
 
 const zName = z
   .string()
-  .trim()
-  .min(1)
-  .max(MAX_USER_NAME_LENGTH)
-  .refine((val) => val !== DELETED_USER_IDENTITY_AND_NAME, {
-    message: 'Protected username'
-  });
+  .superRefine((val, ctx) => {
+    if (val.trim() === DELETED_USER_IDENTITY_AND_NAME) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Protected username'
+      });
+      return;
+    }
+
+    const check = validateUsername(val);
+
+    if (!check.valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: check.reason
+      });
+    }
+  })
+  .transform((val) => val.trim());
 
 const zBio = z.string().max(160);
 

@@ -47,6 +47,8 @@ describe('validateUsername', () => {
   });
 
   test('rejects usernames longer than USERNAME_MAX_LENGTH after trimming', () => {
+    expect(USERNAME_MAX_LENGTH).toBe(24);
+
     const exactMax = validateUsername('a'.repeat(USERNAME_MAX_LENGTH));
     expect(exactMax).toEqual({
       valid: true,
@@ -60,10 +62,11 @@ describe('validateUsername', () => {
     }
   });
 
-  test('rejects ASCII control characters', () => {
+  test('rejects ASCII and C1 control characters', () => {
     expect(validateUsername('alice\u0000bob').valid).toBe(false);
     expect(validateUsername('alice\nbob').valid).toBe(false);
     expect(validateUsername('alice\u007Fbob').valid).toBe(false);
+    expect(validateUsername('alice\u0085bob').valid).toBe(false);
   });
 
   test('rejects zero-width and invisible format characters', () => {
@@ -72,6 +75,13 @@ describe('validateUsername', () => {
     expect(validateUsername('ali\u202Ece').valid).toBe(false);
     expect(validateUsername('ali\u2060ce').valid).toBe(false);
     expect(validateUsername('\uFEFFalice').valid).toBe(false);
+    expect(validateUsername('ad\u00ADmin').valid).toBe(false);
+    expect(validateUsername('sy\u061Cstem').valid).toBe(false);
+    expect(validateUsername('ali\u034Fce').valid).toBe(false);
+    expect(validateUsername('ali\u180Ece').valid).toBe(false);
+    expect(validateUsername('ali\u2800ce').valid).toBe(false);
+    expect(validateUsername('ali\u3164ce').valid).toBe(false);
+    expect(validateUsername('ali\uFFA0ce').valid).toBe(false);
   });
 
   test('rejects consecutive excessive whitespace', () => {

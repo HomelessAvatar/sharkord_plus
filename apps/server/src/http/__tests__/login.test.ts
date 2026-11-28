@@ -779,6 +779,19 @@ describe('/login', () => {
       errors: Record<string, string>;
     };
     expect(shortData.errors).toHaveProperty('identity');
+
+    const maxLenResponse = await login('a'.repeat(24), 'password123');
+    expect(maxLenResponse.status).toBe(200);
+
+    const tooLongResponse = await login('a'.repeat(25), 'password123');
+    expect(tooLongResponse.status).toBe(400);
+    const tooLongData = (await tooLongResponse.json()) as {
+      errors: Record<string, string>;
+    };
+    expect(tooLongData.errors).toHaveProperty(
+      'identity',
+      'Username must be at most 24 characters'
+    );
   });
 
   test('identity should be case-insensitive', async () => {

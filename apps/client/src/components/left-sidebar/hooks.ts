@@ -1,3 +1,4 @@
+import { parseChannelIdFromSearch } from '@/components/routing/helpers';
 import { useAutoJoinLastChannel } from '@/features/app/hooks';
 import { setSelectedChannelId } from '@/features/server/channels/actions';
 import { useChannelsMap } from '@/features/server/channels/hooks';
@@ -10,7 +11,7 @@ import {
   setLocalStorageItemAsJSON
 } from '@/helpers/storage';
 import { useSelectChannel } from '@/hooks/use-select-channel';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const loadExpandedValue = (categoryId: number): boolean => {
   const expandedMap = getLocalStorageItemAsJSON<Record<number, boolean>>(
@@ -65,9 +66,18 @@ const useCategoryExpanded = (categoryId: number) => {
 const useRestoreLastSelectedChannel = () => {
   const autoJoinLastChannel = useAutoJoinLastChannel();
   const channelsMap = useChannelsMap();
+  const hasRestoredRef = useRef(false);
 
   useEffect(() => {
-    if (!autoJoinLastChannel) return;
+    if (hasRestoredRef.current || !autoJoinLastChannel) return;
+
+    if (
+      typeof window !== 'undefined' &&
+      parseChannelIdFromSearch(window.location.search) !== null
+    ) {
+      hasRestoredRef.current = true;
+      return;
+    }
 
     const lastSelectedChannelId = getLocalStorageItem(
       LocalStorageKey.LAST_SELECTED_CHANNEL
@@ -78,6 +88,7 @@ const useRestoreLastSelectedChannel = () => {
       const lastChannel = channelsMap[channelId];
 
       if (lastChannel) {
+        hasRestoredRef.current = true;
         setSelectedChannelId(channelId);
       }
     }

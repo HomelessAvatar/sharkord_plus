@@ -91,6 +91,7 @@
   "statusIdle": "Inattivo",
   "statusDnd": "Non disturbare",
   "statusInvisible": "Invisibile",
+  "statusOffline": "Offline",
   "setStatus": "Imposta stato",
   "failedUpdateStatus": "Impossibile aggiornare lo stato"
 }

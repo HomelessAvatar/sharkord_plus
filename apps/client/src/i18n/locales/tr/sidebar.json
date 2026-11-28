@@ -91,6 +91,7 @@
   "statusIdle": "Boşta",
   "statusDnd": "Rahatsız Etmeyin",
   "statusInvisible": "Görünmez",
+  "statusOffline": "Çevrimdışı",
   "setStatus": "Durum Ayarla",
   "failedUpdateStatus": "Durum güncellenemedi"
 }

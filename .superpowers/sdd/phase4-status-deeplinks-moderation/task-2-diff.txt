@@ -1,0 +1,269 @@
+﻿=== Commits ===
+f653cc74 feat(client): support channel deep links via channelId query parameter (#1020)
+=== Diff Stat ===
+ .../components/routing/__tests__/helpers.test.ts   | 47 +++++++++++++++
+ apps/client/src/components/routing/helpers.ts      | 39 +++++++++++-
+ .../routing/hooks/use-channel-deep-link.ts         | 69 ++++++++++++++++++++++
+ apps/client/src/screens/server-view/index.tsx      |  3 +
+ 4 files changed, 157 insertions(+), 1 deletion(-)
+=== Full Diff ===
+diff --git a/apps/client/src/components/routing/__tests__/helpers.test.ts b/apps/client/src/components/routing/__tests__/helpers.test.ts
+index ba4fcf0a..0c7774e1 100644
+--- a/apps/client/src/components/routing/__tests__/helpers.test.ts
++++ b/apps/client/src/components/routing/__tests__/helpers.test.ts
+@@ -1,14 +1,16 @@
+ import { describe, expect, test } from 'bun:test';
+ import {
++  buildChannelSearch,
+   getDocumentTitle,
+   isHandlingOidcCallback,
++  parseChannelIdFromSearch,
+   shouldAutoRedirectToOidc,
+   type TAutoRedirectState
+ } from '../helpers';
+ 
+ // the state of a fresh tab hitting a server that only accepts the provider, which is the
+ // one case that should send the browser away without being asked
+ const READY: TAutoRedirectState = {
+   isAppLoading: false,
+   isPluginsLoading: false,
+   isConnected: false,
+@@ -100,10 +102,55 @@ describe('getDocumentTitle', () => {
+ 
+   test('should fall back to the app name while disconnected', () => {
+     expect(getDocumentTitle(false, 'My Server', 5)).toBe('Sharkord');
+   });
+ 
+   // the name arrives with the join payload, so it is briefly missing on a live connection
+   test('should fall back to the app name before the server name arrives', () => {
+     expect(getDocumentTitle(true, undefined, 0)).toBe('Sharkord');
+   });
+ });
++
++describe('parseChannelIdFromSearch', () => {
++  test('should parse a positive integer channelId', () => {
++    expect(parseChannelIdFromSearch('?channelId=12')).toBe(12);
++    expect(parseChannelIdFromSearch('channelId=12')).toBe(12);
++    expect(parseChannelIdFromSearch('?foo=1&channelId=42&bar=baz')).toBe(42);
++  });
++
++  test.each([
++    ['zero', '?foo=1&channelId=0'],
++    ['non-numeric', '?channelId=abc'],
++    ['negative', '?channelId=-5'],
++    ['trailing characters', '?channelId=12px'],
++    ['decimal', '?channelId=1.5'],
++    ['empty value', '?channelId='],
++    ['unsafe integer', '?channelId=9007199254740992'],
++    ['empty search', '']
++  ])('should return null for %s', (_, search) => {
++    expect(parseChannelIdFromSearch(search)).toBeNull();
++  });
++});
++
++describe('buildChannelSearch', () => {
++  test('should set channelId when search is empty', () => {
++    expect(buildChannelSearch('', 12)).toBe('?channelId=12');
++  });
++
++  test('should preserve other query params when setting or updating channelId', () => {
++    expect(buildChannelSearch('?invite=abc&foo=bar', 12)).toBe(
++      '?invite=abc&foo=bar&channelId=12'
++    );
++    expect(buildChannelSearch('?foo=1&channelId=5&bar=2', 9)).toBe(
++      '?foo=1&channelId=9&bar=2'
++    );
++  });
++
++  test('should remove channelId and preserve other params when null', () => {
++    expect(buildChannelSearch('?foo=1&channelId=5', null)).toBe('?foo=1');
++  });
++
++  test('should return empty string when channelId is null and no other params remain', () => {
++    expect(buildChannelSearch('?channelId=5', null)).toBe('');
++    expect(buildChannelSearch('', null)).toBe('');
++  });
++});
+diff --git a/apps/client/src/components/routing/helpers.ts b/apps/client/src/components/routing/helpers.ts
+index 77b6464c..b1028234 100644
+--- a/apps/client/src/components/routing/helpers.ts
++++ b/apps/client/src/components/routing/helpers.ts
+@@ -32,22 +32,59 @@ const shouldAutoRedirectToOidc = ({
+   return !isSuppressed;
+ };
+ 
+ const isHandlingOidcCallback = (search: string, hash: string) => {
+   const params = new URLSearchParams(search);
+   const fragment = new URLSearchParams(hash.replace(/^#/, ''));
+ 
+   return fragment.has('oidc') || params.has('oidc_error');
+ };
+ 
++const CHANNEL_ID_PATTERN = /^\d+$/;
++
++const parseChannelIdFromSearch = (search: string): number | null => {
++  const raw = new URLSearchParams(search).get('channelId');
++
++  if (!raw || !CHANNEL_ID_PATTERN.test(raw)) {
++    return null;
++  }
++
++  const parsed = Number(raw);
++
++  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
++};
++
++const buildChannelSearch = (
++  search: string,
++  channelId: number | null
++): string => {
++  const params = new URLSearchParams(search);
++
++  if (channelId !== null && Number.isSafeInteger(channelId) && channelId > 0) {
++    params.set('channelId', String(channelId));
++  } else {
++    params.delete('channelId');
++  }
++
++  const next = params.toString();
++
++  return next ? `?${next}` : '';
++};
++
+ const getDocumentTitle = (
+   isConnected: boolean,
+   serverName: string | undefined,
+   unreadCount: number
+ ): string => {
+   if (!isConnected || !serverName) return 'Sharkord';
+ 
+   return unreadCount > 0 ? `${serverName} (${unreadCount})` : serverName;
+ };
+ 
+-export { getDocumentTitle, isHandlingOidcCallback, shouldAutoRedirectToOidc };
++export {
++  buildChannelSearch,
++  getDocumentTitle,
++  isHandlingOidcCallback,
++  parseChannelIdFromSearch,
++  shouldAutoRedirectToOidc
++};
+ export type { TAutoRedirectState };
+diff --git a/apps/client/src/components/routing/hooks/use-channel-deep-link.ts b/apps/client/src/components/routing/hooks/use-channel-deep-link.ts
+new file mode 100644
+index 00000000..99200b59
+--- /dev/null
++++ b/apps/client/src/components/routing/hooks/use-channel-deep-link.ts
+@@ -0,0 +1,69 @@
++import { setSelectedChannelId } from '@/features/server/channels/actions';
++import { useSelectedChannelId } from '@/features/server/channels/hooks';
++import {
++  useIsConnected,
++  useReferenceableChannels
++} from '@/features/server/hooks';
++import { useEffect, useMemo, useRef } from 'react';
++import { buildChannelSearch, parseChannelIdFromSearch } from '../helpers';
++
++const useChannelDeepLink = () => {
++  const isConnected = useIsConnected();
++  const selectedChannelId = useSelectedChannelId();
++  const visibleChannels = useReferenceableChannels();
++  const hasAppliedInitialRef = useRef(false);
++  const pendingDeepLinkIdRef = useRef<number | undefined>(undefined);
++
++  const visibleChannelIds = useMemo(
++    () => new Set(visibleChannels.map((channel) => channel.id)),
++    [visibleChannels]
++  );
++
++  useEffect(() => {
++    if (typeof window === 'undefined' || !isConnected) {
++      return;
++    }
++
++    if (!hasAppliedInitialRef.current) {
++      hasAppliedInitialRef.current = true;
++
++      const initialChannelId = parseChannelIdFromSearch(window.location.search);
++
++      if (
++        initialChannelId !== null &&
++        visibleChannelIds.has(initialChannelId) &&
++        selectedChannelId !== initialChannelId
++      ) {
++        pendingDeepLinkIdRef.current = initialChannelId;
++        setSelectedChannelId(initialChannelId);
++        return;
++      }
++    }
++
++    if (pendingDeepLinkIdRef.current !== undefined) {
++      if (selectedChannelId !== pendingDeepLinkIdRef.current) {
++        return;
++      }
++
++      pendingDeepLinkIdRef.current = undefined;
++    }
++
++    const nextSearch = buildChannelSearch(
++      window.location.search,
++      selectedChannelId ?? null
++    );
++
++    if (
++      nextSearch !== window.location.search &&
++      typeof window.history?.replaceState === 'function'
++    ) {
++      window.history.replaceState(
++        null,
++        '',
++        `${window.location.pathname}${nextSearch}${window.location.hash}`
++      );
++    }
++  }, [isConnected, selectedChannelId, visibleChannelIds]);
++};
++
++export { useChannelDeepLink };
+diff --git a/apps/client/src/screens/server-view/index.tsx b/apps/client/src/screens/server-view/index.tsx
+index 578d881d..141bcef6 100644
+--- a/apps/client/src/screens/server-view/index.tsx
++++ b/apps/client/src/screens/server-view/index.tsx
+@@ -1,14 +1,15 @@
+ import { LeftSidebar } from '@/components/left-sidebar';
+ import { ModViewSheet } from '@/components/mod-view-sheet';
+ import { Protect } from '@/components/protect';
+ import { RightSidebar } from '@/components/right-sidebar';
++import { useChannelDeepLink } from '@/components/routing/hooks/use-channel-deep-link';
+ import { ThreadSidebar } from '@/components/thread-sidebar';
+ import { TopBar } from '@/components/top-bar';
+ import { VoiceChatSidebar } from '@/components/voice-chat-sidebar';
+ import { VoiceProvider } from '@/components/voice-provider';
+ import { useSelectedDmChannelId, useThreadSidebar } from '@/features/app/hooks';
+ import { setDmsOpen } from '@/features/server/actions';
+ import { setSelectedChannelId } from '@/features/server/channels/actions';
+ import { useSelectedChannelId } from '@/features/server/channels/hooks';
+ import { useDmsOpen, usePublicServerSettings } from '@/features/server/hooks';
+ import { getDesktopApi } from '@/helpers/desktop-api';
+@@ -34,20 +35,22 @@ const ServerView = memo(() => {
+   const [isDesktopLeftSidebarOpen, setIsDesktopLeftSidebarOpen] = useState(
+     getLocalStorageItemBool(LocalStorageKey.LEFT_SIDEBAR_STATE, true)
+   );
+   const dmsOpen = useDmsOpen();
+   const selectedDmChannelId = useSelectedDmChannelId();
+   const selectedChannelId = useSelectedChannelId();
+   const publicSettings = usePublicServerSettings();
+   const previousServerChannelIdRef = useRef<number | undefined>(undefined);
+   const { isOpen: isThreadSidebarOpen } = useThreadSidebar();
+ 
++  useChannelDeepLink();
++
+   const openMobileMenu = useCallback(() => {
+     setIsMobileMenuOpen(true);
+     setIsMobileUsersOpen(false);
+   }, []);
+ 
+   const closeMobileMenu = useCallback(() => {
+     setIsMobileMenuOpen(false);
+   }, []);
+ 
+   const toggleMobileMenu = useCallback(() => {

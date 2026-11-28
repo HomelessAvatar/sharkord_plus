@@ -504,6 +504,25 @@ describe('users router', () => {
     expect(info.user.name).toBe('ğüşöçıİ');
   });
 
+  test('should enforce 24-character max username length on profile update', async () => {
+    const { caller } = await initTest();
+
+    await caller.users.update({
+      name: 'a'.repeat(24),
+      profileColor: '#123456'
+    });
+
+    const info = await caller.users.getInfo({ userId: 1 });
+    expect(info.user.name).toBe('a'.repeat(24));
+
+    await expect(
+      caller.users.update({
+        name: 'a'.repeat(25),
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow('Username must be at most 24 characters');
+  });
+
   test('should update password successfully', async () => {
     const { caller } = await initTest();
 

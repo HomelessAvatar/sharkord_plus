@@ -91,6 +91,7 @@
   "statusIdle": "Inactif",
   "statusDnd": "Ne pas déranger",
   "statusInvisible": "Invisible",
+  "statusOffline": "Hors ligne",
   "setStatus": "Définir le statut",
   "failedUpdateStatus": "Échec de la mise à jour du statut"
 }

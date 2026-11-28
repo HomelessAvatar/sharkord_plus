@@ -1,8 +1,8 @@
 import {
   ActivityLogType,
   DELETED_USER_IDENTITY_AND_NAME,
-  MAX_USER_NAME_LENGTH,
   OidcError,
+  validateUsername,
   type TJoinedUser
 } from '@sharkord/shared';
 import { randomBytes } from 'crypto';
@@ -60,12 +60,15 @@ const getIdentity = (claims: TOidcClaims, userInfoFailed: boolean): string => {
 };
 
 const toValidDisplayName = (value: string | undefined): string | undefined => {
-  const name = value?.trim();
+  if (!value) return undefined;
 
-  if (!name || name.length > MAX_USER_NAME_LENGTH) return undefined;
-  if (name === DELETED_USER_IDENTITY_AND_NAME) return undefined;
+  const check = validateUsername(value);
 
-  return name;
+  if (!check.valid || check.normalized === DELETED_USER_IDENTITY_AND_NAME) {
+    return undefined;
+  }
+
+  return check.normalized;
 };
 
 const getDisplayName = (claims: TOidcClaims): string | undefined =>

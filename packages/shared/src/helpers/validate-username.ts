@@ -1,9 +1,10 @@
+import { MAX_USER_NAME_LENGTH } from '../statics';
+
 const USERNAME_MIN_LENGTH = 2;
-const USERNAME_MAX_LENGTH = 32;
+const USERNAME_MAX_LENGTH = MAX_USER_NAME_LENGTH;
 
 const CONTROL_OR_INVISIBLE_REGEX =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/;
+  /[\p{Cc}\p{Cf}\u034F\u180E\u2800\u3164\uFFA0]/u;
 
 const EXCESSIVE_WHITESPACE_REGEX = /\s{2,}/;
 

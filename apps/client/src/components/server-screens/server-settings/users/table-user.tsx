@@ -1,5 +1,6 @@
 import { Dialog } from '@/components/dialogs/dialogs';
 import { UserAvatar } from '@/components/user-avatar';
+import { getStatusLabelKey } from '@/components/user-status/helpers';
 import { setModViewOpen } from '@/features/app/actions';
 import { openDialog } from '@/features/dialogs/actions';
 import type { TAdminUser } from '@/features/server/admin/hooks';
@@ -101,13 +102,13 @@ const TableUser = memo(({ user, refetch }: TTableUserProps) => {
 
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <span
-            className={cn('capitalize text-xs', {
+            className={cn('text-xs', {
               'text-green-500': status === UserStatus.ONLINE,
               'text-yellow-500': status === UserStatus.IDLE,
               'text-red-500': status === UserStatus.DND
             })}
           >
-            {status}
+            {t(getStatusLabelKey(status))}
           </span>
           {user.sessionCount > 1 && (
             <Tooltip

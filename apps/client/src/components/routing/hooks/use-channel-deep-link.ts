@@ -41,11 +41,13 @@ const useChannelDeepLink = () => {
     }
 
     if (pendingDeepLinkIdRef.current !== undefined) {
-      if (selectedChannelId !== pendingDeepLinkIdRef.current) {
-        return;
-      }
+      const pendingId = pendingDeepLinkIdRef.current;
 
       pendingDeepLinkIdRef.current = undefined;
+
+      if (selectedChannelId !== pendingId) {
+        return;
+      }
     }
 
     const nextSearch = buildChannelSearch(

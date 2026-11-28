@@ -91,6 +91,7 @@
   "statusIdle": "Неактивен",
   "statusDnd": "Не беспокоить",
   "statusInvisible": "Невидимый",
+  "statusOffline": "Не в сети",
   "setStatus": "Установить статус",
   "failedUpdateStatus": "Не удалось обновить статус"
 }

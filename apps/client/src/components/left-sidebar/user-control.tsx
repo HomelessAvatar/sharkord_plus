@@ -35,6 +35,7 @@ import { ServerScreen } from '../server-screens/screens';
 import { UserAvatar } from '../user-avatar';
 import { UserPopover } from '../user-popover';
 import { UserStatusBadge } from '../user-status';
+import { getStatusLabelKey } from '../user-status/helpers';
 
 const SELECTABLE_STATUSES = [
   UserStatus.ONLINE,
@@ -96,20 +97,7 @@ const UserControl = memo(() => {
   );
 
   const getStatusLabel = useCallback(
-    (status: UserStatus | undefined) => {
-      switch (status) {
-        case UserStatus.ONLINE:
-          return t('statusOnline');
-        case UserStatus.IDLE:
-          return t('statusIdle');
-        case UserStatus.DND:
-          return t('statusDnd');
-        case UserStatus.INVISIBLE:
-          return t('statusInvisible');
-        default:
-          return status ?? UserStatus.OFFLINE;
-      }
-    },
+    (status: UserStatus | undefined) => t(getStatusLabelKey(status)),
     [t]
   );
 
