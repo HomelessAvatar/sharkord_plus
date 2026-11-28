@@ -86,5 +86,11 @@
   "closeConversation": "Fermer la conversation",
   "couldNotCloseDM": "Impossible de fermer le message privé",
   "online": "En ligne — {{count}}",
-  "offline": "Hors ligne — {{count}}"
+  "offline": "Hors ligne — {{count}}",
+  "statusOnline": "En ligne",
+  "statusIdle": "Inactif",
+  "statusDnd": "Ne pas déranger",
+  "statusInvisible": "Invisible",
+  "setStatus": "Définir le statut",
+  "failedUpdateStatus": "Échec de la mise à jour du statut"
 }

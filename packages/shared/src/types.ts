@@ -108,6 +108,8 @@ export type TMessageMetadata =
 export enum UserStatus {
   ONLINE = 'online',
   IDLE = 'idle',
+  DND = 'dnd',
+  INVISIBLE = 'invisible',
   OFFLINE = 'offline'
 }
 

@@ -86,5 +86,11 @@
   "closeConversation": "Закрыть беседу",
   "couldNotCloseDM": "Не удалось закрыть личное сообщение",
   "online": "В сети — {{count}}",
-  "offline": "Не в сети — {{count}}"
+  "offline": "Не в сети — {{count}}",
+  "statusOnline": "В сети",
+  "statusIdle": "Неактивен",
+  "statusDnd": "Не беспокоить",
+  "statusInvisible": "Невидимый",
+  "setStatus": "Установить статус",
+  "failedUpdateStatus": "Не удалось обновить статус"
 }

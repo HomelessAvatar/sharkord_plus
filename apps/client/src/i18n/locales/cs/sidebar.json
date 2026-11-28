@@ -86,5 +86,11 @@
   "closeConversation": "Zavřít konverzaci",
   "couldNotCloseDM": "Nepodařilo se zavřít přímou zprávu",
   "online": "Online — {{count}}",
-  "offline": "Offline — {{count}}"
+  "offline": "Offline — {{count}}",
+  "statusOnline": "Online",
+  "statusIdle": "Nečinný",
+  "statusDnd": "Nerušit",
+  "statusInvisible": "Neviditelný",
+  "setStatus": "Nastavit stav",
+  "failedUpdateStatus": "Nepodařilo se aktualizovat stav"
 }

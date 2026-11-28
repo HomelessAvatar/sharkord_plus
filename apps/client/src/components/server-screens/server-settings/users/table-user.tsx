@@ -103,7 +103,8 @@ const TableUser = memo(({ user, refetch }: TTableUserProps) => {
           <span
             className={cn('capitalize text-xs', {
               'text-green-500': status === UserStatus.ONLINE,
-              'text-yellow-500': status === UserStatus.IDLE
+              'text-yellow-500': status === UserStatus.IDLE,
+              'text-red-500': status === UserStatus.DND
             })}
           >
             {status}

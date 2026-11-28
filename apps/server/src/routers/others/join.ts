@@ -34,6 +34,7 @@ import { enqueueLogin } from '../../queues/logins';
 import { VoiceRuntime } from '../../runtimes/voice';
 import { invariant } from '../../utils/invariant';
 import { publicProcedure } from '../../utils/trpc';
+import { getUserPreferredStatus } from '../../utils/wss';
 
 const joinServerRoute = publicProcedure
   .meta({ rateLimit: RateLimiter.JOIN_SERVER })
@@ -144,7 +145,7 @@ const joinServerRoute = publicProcedure
 
     const processedPublicUsers = publicUsers.map((u) => ({
       ...u,
-      status: ctx.getStatusById(u.id),
+      status: ctx.getStatusById(u.id, ctx.user.id),
       _identity: undefined // remove identity before sending to client
     }));
 
@@ -159,10 +160,19 @@ const joinServerRoute = publicProcedure
 
     logger.info('%s joined the server', ctx.user.name);
 
-    ctx.pubsub.publish(ServerEvents.USER_JOIN, {
-      ...foundPublicUser,
-      status: UserStatus.ONLINE
-    });
+    const preferredStatus = getUserPreferredStatus(ctx.user.id);
+
+    if (preferredStatus === UserStatus.INVISIBLE) {
+      ctx.pubsub.publishFor(ctx.user.id, ServerEvents.USER_JOIN, {
+        ...foundPublicUser,
+        status: UserStatus.INVISIBLE
+      });
+    } else {
+      ctx.pubsub.publish(ServerEvents.USER_JOIN, {
+        ...foundPublicUser,
+        status: preferredStatus
+      });
+    }
 
     if (connectionInfo?.ip) {
       ctx.saveUserIp(ctx.user.id, connectionInfo.ip);

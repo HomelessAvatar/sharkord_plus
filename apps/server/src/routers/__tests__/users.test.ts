@@ -6,6 +6,7 @@ import {
   ServerEvents,
   UploadHeaders,
   UploadPurpose,
+  UserStatus,
   type TTempFile
 } from '@sharkord/shared';
 import { describe, expect, test } from 'bun:test';
@@ -35,6 +36,7 @@ import {
   users
 } from '../../db/schema';
 import { pubsub } from '../../utils/pubsub';
+import { getStatusById } from '../../utils/wss';
 
 const revokeFromDefaultRole = async (permission: Permission) =>
   tdb
@@ -2185,6 +2187,106 @@ describe('users router', () => {
 
       for (const user of allUsers) {
         expect(user).not.toHaveProperty('oidcSub');
+      }
+    });
+  });
+
+  describe('setStatus', () => {
+    test('should allow authenticated user to set status to ONLINE, IDLE, DND, and INVISIBLE', async () => {
+      const { caller } = await initTest(1, { socket: createFakeSocket() });
+      await initTest(2, { socket: createFakeSocket() });
+
+      const selfEvents: string[] = [];
+      const otherEvents: string[] = [];
+
+      const selfSub = pubsub
+        .subscribeFor(1, ServerEvents.USER_UPDATE)
+        .subscribe({
+          next: (user) => {
+            if (user.id === 1 && user.status) selfEvents.push(user.status);
+          }
+        });
+      const otherSub = pubsub
+        .subscribeFor(2, ServerEvents.USER_UPDATE)
+        .subscribe({
+          next: (user) => {
+            if (user.id === 1 && user.status) otherEvents.push(user.status);
+          }
+        });
+
+      try {
+        await caller.users.setStatus({ status: UserStatus.IDLE });
+        expect(getStatusById(1, 1)).toBe(UserStatus.IDLE);
+        expect(getStatusById(1, 2)).toBe(UserStatus.IDLE);
+
+        await caller.users.setStatus({ status: UserStatus.DND });
+        expect(getStatusById(1, 1)).toBe(UserStatus.DND);
+        expect(getStatusById(1, 2)).toBe(UserStatus.DND);
+
+        await caller.users.setStatus({ status: UserStatus.INVISIBLE });
+        expect(getStatusById(1, 1)).toBe(UserStatus.INVISIBLE);
+        expect(getStatusById(1, 2)).toBe(UserStatus.OFFLINE);
+
+        await caller.users.setStatus({ status: UserStatus.ONLINE });
+        expect(getStatusById(1, 1)).toBe(UserStatus.ONLINE);
+        expect(getStatusById(1, 2)).toBe(UserStatus.ONLINE);
+
+        expect(selfEvents).toEqual([
+          UserStatus.IDLE,
+          UserStatus.DND,
+          UserStatus.INVISIBLE,
+          UserStatus.ONLINE
+        ]);
+        expect(otherEvents).toEqual([
+          UserStatus.IDLE,
+          UserStatus.DND,
+          UserStatus.OFFLINE,
+          UserStatus.ONLINE
+        ]);
+      } finally {
+        selfSub.unsubscribe();
+        otherSub.unsubscribe();
+      }
+    });
+
+    test('should reject setting status to OFFLINE directly', async () => {
+      const { caller } = await initTest(1, { socket: createFakeSocket() });
+
+      await expect(
+        caller.users.setStatus({ status: UserStatus.OFFLINE })
+      ).rejects.toThrow();
+    });
+
+    test('should mask INVISIBLE as OFFLINE in joinServer for other users and not broadcast USER_JOIN', async () => {
+      const { caller: user1Caller } = await initTest(1, {
+        socket: createFakeSocket()
+      });
+
+      await user1Caller.users.setStatus({ status: UserStatus.INVISIBLE });
+
+      const user2Join = await initTest(2, { socket: createFakeSocket() });
+      const user1InUser2List = user2Join.initialData.users.find(
+        (u) => u.id === 1
+      );
+      expect(user1InUser2List?.status).toBe(UserStatus.OFFLINE);
+
+      // Reconnecting as user 1 should return INVISIBLE for self and not broadcast ONLINE to user 2
+      const leakedJoins: string[] = [];
+      const joinSub = pubsub.subscribe(ServerEvents.USER_JOIN).subscribe({
+        next: (user) => {
+          if (user.id === 1 && user.status) leakedJoins.push(user.status);
+        }
+      });
+
+      try {
+        const user1Rejoin = await initTest(1, { socket: createFakeSocket() });
+        const user1InOwnList = user1Rejoin.initialData.users.find(
+          (u) => u.id === 1
+        );
+        expect(user1InOwnList?.status).toBe(UserStatus.INVISIBLE);
+        expect(leakedJoins).toEqual([]);
+      } finally {
+        joinSub.unsubscribe();
       }
     });
   });

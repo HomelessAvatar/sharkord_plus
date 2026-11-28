@@ -86,5 +86,11 @@
   "failedLoadThreads": "Konular yüklenemedi",
   "loadMoreThreads": "Daha fazla yükle",
   "closeConversation": "Konuşmayı kapat",
-  "couldNotCloseDM": "Doğrudan mesaj kapatılamadı"
+  "couldNotCloseDM": "Doğrudan mesaj kapatılamadı",
+  "statusOnline": "Çevrimiçi",
+  "statusIdle": "Boşta",
+  "statusDnd": "Rahatsız Etmeyin",
+  "statusInvisible": "Görünmez",
+  "setStatus": "Durum Ayarla",
+  "failedUpdateStatus": "Durum güncellenemedi"
 }

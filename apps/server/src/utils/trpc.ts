@@ -45,7 +45,7 @@ export type Context = {
     targetPermission: ChannelPermission
   ) => Promise<void>;
   getOwnWs: () => WebSocket | undefined;
-  getStatusById: (userId: number) => UserStatus;
+  getStatusById: (userId: number, viewerUserId?: number) => UserStatus;
   setWsUserId: (userId: number) => void;
   getUserWs: (userId: number) => WebSocket[];
   getConnectionInfo: () => TConnectionInfo | undefined;

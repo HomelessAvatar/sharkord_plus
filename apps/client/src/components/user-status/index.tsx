@@ -16,7 +16,9 @@ const UserStatusBadge = memo(({ status, className }: TUserStatusBadgeProps) => {
         'h-3 w-3 rounded-full border-2 border-card',
         status === UserStatus.ONLINE && 'bg-green-500',
         status === UserStatus.IDLE && 'bg-yellow-500',
-        status === UserStatus.OFFLINE && 'bg-gray-500',
+        status === UserStatus.DND && 'bg-red-500',
+        (status === UserStatus.OFFLINE || status === UserStatus.INVISIBLE) &&
+          'bg-gray-500',
         className
       )}
     />

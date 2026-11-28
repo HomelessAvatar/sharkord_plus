@@ -86,5 +86,11 @@
   "failedLoadThreads": "Failed to load threads",
   "loadMoreThreads": "Load more",
   "closeConversation": "Close conversation",
-  "couldNotCloseDM": "Could not close direct message"
+  "couldNotCloseDM": "Could not close direct message",
+  "statusOnline": "Online",
+  "statusIdle": "Idle",
+  "statusDnd": "Do Not Disturb",
+  "statusInvisible": "Invisible",
+  "setStatus": "Set Status",
+  "failedUpdateStatus": "Failed to update status"
 }

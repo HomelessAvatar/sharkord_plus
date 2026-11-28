@@ -40,6 +40,29 @@ const usersIpMap = new Map<number, string>();
 
 const userSockets = new Map<number, Set<WebSocket>>();
 
+const userPreferredStatus = new Map<number, UserStatus>();
+
+const setUserPreferredStatus = (userId: number, status: UserStatus): void => {
+  userPreferredStatus.set(userId, status);
+};
+
+const getUserPreferredStatus = (userId: number): UserStatus =>
+  userPreferredStatus.get(userId) ?? UserStatus.ONLINE;
+
+const getStatusById = (userId: number, viewerUserId?: number): UserStatus => {
+  if (!userSockets.has(userId)) {
+    return UserStatus.OFFLINE;
+  }
+
+  const preferred = getUserPreferredStatus(userId);
+
+  if (preferred === UserStatus.INVISIBLE) {
+    return viewerUserId === userId ? UserStatus.INVISIBLE : UserStatus.OFFLINE;
+  }
+
+  return preferred;
+};
+
 const trackUserSocket = (userId: number, ws: WebSocket) => {
   const sockets = userSockets.get(userId) ?? new Set<WebSocket>();
 
@@ -60,6 +83,7 @@ const untrackUserSocket = (userId: number, ws: WebSocket) => {
 const clearUserSocketsForTests = () => {
   userSockets.clear();
   usersIpMap.clear();
+  userPreferredStatus.clear();
 };
 
 const getUserIp = (userId: number): string | undefined => {
@@ -148,9 +172,6 @@ const createContext = async ({
 
     return Array.from(sockets);
   };
-
-  const getStatusById = (userId: number) =>
-    userSockets.has(userId) ? UserStatus.ONLINE : UserStatus.OFFLINE;
 
   const setWsUserId = (userId: number) => {
     if (!ws) return;
@@ -253,7 +274,12 @@ const handleSocketClose = async (ws: WebSocket) => {
     if (!user) return;
 
     usersIpMap.delete(user.id);
-    pubsub.publish(ServerEvents.USER_LEAVE, user.id);
+
+    if (getUserPreferredStatus(user.id) === UserStatus.INVISIBLE) {
+      pubsub.publishFor(user.id, ServerEvents.USER_LEAVE, user.id);
+    } else {
+      pubsub.publish(ServerEvents.USER_LEAVE, user.id);
+    }
 
     eventBus.emit('user:left', {
       userId: user.id,
@@ -350,8 +376,11 @@ export {
   disconnectUser,
   getOnlineUserIds,
   getOnlineUserIdsByIp,
+  getStatusById,
   getUserIp,
+  getUserPreferredStatus,
   getUserWsCount,
   handleSocketClose,
+  setUserPreferredStatus,
   trackUserSocket
 };

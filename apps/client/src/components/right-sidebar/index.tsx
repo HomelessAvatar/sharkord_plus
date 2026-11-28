@@ -146,7 +146,8 @@ const RightSidebar = memo(
       filtered.forEach((user) => {
         if (
           user.status === UserStatus.ONLINE ||
-          user.status === UserStatus.IDLE
+          user.status === UserStatus.IDLE ||
+          user.status === UserStatus.DND
         ) {
           online.push(user);
         } else {

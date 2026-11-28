@@ -3,7 +3,9 @@ import {
   notificationSoundsSelector
 } from '@/features/app/selectors';
 import { SoundType } from '@/features/server/types';
+import { ownUserSelector } from '@/features/server/users/selectors';
 import { store } from '@/features/store';
+import { UserStatus } from '@sharkord/shared';
 
 let audioCtx: AudioContext;
 let hasAudioContext = false;
@@ -503,6 +505,10 @@ const getSoundTypes = () => ALL_SOUND_TYPES;
 
 const playSound = async (type: SoundType) => {
   const state = store.getState();
+  const ownUser = ownUserSelector(state);
+
+  if (ownUser?.status === UserStatus.DND) return;
+
   const notificationSounds = notificationSoundsSelector(state);
   const messageSentSound = messageSentSoundSelector(state);
 

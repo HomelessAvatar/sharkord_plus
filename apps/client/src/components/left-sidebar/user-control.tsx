@@ -3,15 +3,73 @@ import { useCurrentVoiceChannelId } from '@/features/server/channels/hooks';
 import { useChannelCan } from '@/features/server/hooks';
 import { useOwnPublicUser } from '@/features/server/users/hooks';
 import { useVoice } from '@/features/server/voice/hooks';
+import { getTRPCClient } from '@/lib/trpc';
 import { cn } from '@/lib/utils';
-import { ChannelPermission, TestId } from '@sharkord/shared';
-import { Button } from '@sharkord/ui';
-import { HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-react';
+import {
+  ChannelPermission,
+  getTrpcError,
+  TestId,
+  UserStatus
+} from '@sharkord/shared';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@sharkord/ui';
+import {
+  ChevronUp,
+  HeadphoneOff,
+  Headphones,
+  Mic,
+  MicOff,
+  Settings
+} from 'lucide-react';
 import { memo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { ServerScreen } from '../server-screens/screens';
 import { UserAvatar } from '../user-avatar';
 import { UserPopover } from '../user-popover';
+import { UserStatusBadge } from '../user-status';
+
+const SELECTABLE_STATUSES = [
+  UserStatus.ONLINE,
+  UserStatus.IDLE,
+  UserStatus.DND,
+  UserStatus.INVISIBLE
+] as const;
+
+type TStatusMenuItemProps = {
+  status: UserStatus;
+  label: string;
+  isSelected: boolean;
+  onSelect: (status: UserStatus) => void;
+};
+
+const StatusMenuItem = memo(
+  ({ status, label, isSelected, onSelect }: TStatusMenuItemProps) => {
+    const handleClick = useCallback(() => {
+      onSelect(status);
+    }, [onSelect, status]);
+
+    return (
+      <DropdownMenuItem
+        onClick={handleClick}
+        className={cn(
+          'flex items-center gap-2 cursor-pointer',
+          isSelected && 'bg-accent'
+        )}
+      >
+        <UserStatusBadge status={status} className="h-2.5 w-2.5" />
+        <span>{label}</span>
+      </DropdownMenuItem>
+    );
+  }
+);
 
 const UserControl = memo(() => {
   const { t } = useTranslation('sidebar');
@@ -23,6 +81,37 @@ const UserControl = memo(() => {
   const handleSettingsClick = useCallback(() => {
     openServerScreen(ServerScreen.USER_SETTINGS);
   }, []);
+
+  const handleStatusChange = useCallback(
+    async (status: UserStatus) => {
+      try {
+        const trpc = getTRPCClient();
+
+        await trpc.users.setStatus.mutate({ status });
+      } catch (error) {
+        toast.error(getTrpcError(error, t('failedUpdateStatus')));
+      }
+    },
+    [t]
+  );
+
+  const getStatusLabel = useCallback(
+    (status: UserStatus | undefined) => {
+      switch (status) {
+        case UserStatus.ONLINE:
+          return t('statusOnline');
+        case UserStatus.IDLE:
+          return t('statusIdle');
+        case UserStatus.DND:
+          return t('statusDnd');
+        case UserStatus.INVISIBLE:
+          return t('statusInvisible');
+        default:
+          return status ?? UserStatus.OFFLINE;
+      }
+    },
+    [t]
+  );
 
   let micTitle = ownVoiceState.micMuted ? t('unmuteMic') : t('muteMic');
 
@@ -46,8 +135,8 @@ const UserControl = memo(() => {
               {ownPublicUser.name}
             </span>
             <div className="flex items-center space-x-1">
-              <span className="text-xs text-muted-foreground capitalize">
-                {ownPublicUser.status}
+              <span className="text-xs text-muted-foreground">
+                {getStatusLabel(ownPublicUser.status)}
               </span>
             </div>
           </div>
@@ -55,6 +144,31 @@ const UserControl = memo(() => {
       </UserPopover>
 
       <div className="flex items-center space-x-0.5">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              title={t('setStatus')}
+            >
+              <ChevronUp className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" side="top">
+            <DropdownMenuLabel>{t('setStatus')}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {SELECTABLE_STATUSES.map((status) => (
+              <StatusMenuItem
+                key={status}
+                status={status}
+                label={getStatusLabel(status)}
+                isSelected={ownPublicUser.status === status}
+                onSelect={handleStatusChange}
+              />
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button
           variant="ghost"
           size="icon"

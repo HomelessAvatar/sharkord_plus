@@ -1,5 +1,7 @@
+import { ownUserSelector } from '@/features/server/users/selectors';
+import { store } from '@/features/store';
 import { isDesktopApp } from '@/helpers/is-desktop-app';
-import type { TAppNotification } from '@sharkord/shared';
+import { UserStatus, type TAppNotification } from '@sharkord/shared';
 import { desktopNotifier } from './desktop-notifier';
 import type { TNotificationClickListener, TNotifier } from './types';
 import { webNotifier } from './web-notifier';
@@ -13,6 +15,12 @@ const getNotifier = (): TNotifier => {
 };
 
 export const notify = (notification: TAppNotification) => {
+  const ownUser = ownUserSelector(store.getState());
+
+  if (ownUser?.status === UserStatus.DND) {
+    return;
+  }
+
   const notifier = getNotifier();
 
   notifier.show(notification);

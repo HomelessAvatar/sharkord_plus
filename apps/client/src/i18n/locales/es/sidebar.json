@@ -86,5 +86,11 @@
   "closeConversation": "Cerrar conversación",
   "couldNotCloseDM": "No se pudo cerrar el mensaje directo",
   "online": "En línea — {{count}}",
-  "offline": "Desconectado — {{count}}"
+  "offline": "Desconectado — {{count}}",
+  "statusOnline": "En línea",
+  "statusIdle": "Ausente",
+  "statusDnd": "No molestar",
+  "statusInvisible": "Invisible",
+  "setStatus": "Establecer estado",
+  "failedUpdateStatus": "Error al actualizar el estado"
 }

@@ -10,7 +10,9 @@ import { createCachedSelector } from 're-reselect';
 const STATUS_ORDER: Record<string, number> = {
   online: 0,
   idle: 1,
-  offline: 2
+  dnd: 2,
+  invisible: 3,
+  offline: 4
 };
 
 export const ownUserIdSelector = (state: IRootState) => state.server.ownUserId;
@@ -26,8 +28,8 @@ export const usersSelector = createSelector(
         return aBanned ? 1 : -1;
       }
 
-      const aStatus = STATUS_ORDER[String(a.status ?? UserStatus.OFFLINE)] ?? 3;
-      const bStatus = STATUS_ORDER[String(b.status ?? UserStatus.OFFLINE)] ?? 3;
+      const aStatus = STATUS_ORDER[String(a.status ?? UserStatus.OFFLINE)] ?? 5;
+      const bStatus = STATUS_ORDER[String(b.status ?? UserStatus.OFFLINE)] ?? 5;
 
       if (aStatus !== bStatus) {
         return aStatus - bStatus;

@@ -20,6 +20,7 @@ import { getUserSessionsRoute } from './get-user-sessions';
 import { getUsersRoute } from './get-users';
 import { kickRoute } from './kick';
 import { removeRoleRoute } from './remove-role';
+import { setStatusRoute } from './set-status';
 import { syncUsersRoute } from './sync-users';
 import { unbanRoute } from './unban';
 import { updatePasswordRoute } from './update-password';
@@ -33,6 +34,7 @@ export const usersRouter = t.router({
   sync: syncUsersRoute,
   update: updateUserRoute,
   updatePassword: updatePasswordRoute,
+  setStatus: setStatusRoute,
   getInfo: getUserInfoRoute,
   getSessions: getUserSessionsRoute,
   getOwnSessions: getOwnSessionsRoute,
