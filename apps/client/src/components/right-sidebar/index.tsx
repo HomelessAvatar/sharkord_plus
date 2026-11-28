@@ -88,7 +88,7 @@ const RightSidebar = memo(
     );
 
     useEffect(() => {
-      if (!activeChannel || !isRestrictedChannel) {
+      if (!activeChannel?.id || !isRestrictedChannel) {
         setChannelMembers(null);
         return;
       }
@@ -114,20 +114,20 @@ const RightSidebar = memo(
         }
       };
 
-      void fetchMembers();
+      fetchMembers();
 
       return () => {
         cancelled = true;
       };
-    }, [activeChannel, isRestrictedChannel, channelPermissions]);
+    }, [activeChannel?.id, isRestrictedChannel, channelPermissions]);
 
     const memberIdSet = useMemo(() => {
-      if (
-        !isRestrictedChannel ||
-        !channelMembers ||
-        channelMembers.channelId !== activeChannel?.id
-      ) {
+      if (!isRestrictedChannel) {
         return null;
+      }
+
+      if (!channelMembers || channelMembers.channelId !== activeChannel?.id) {
+        return new Set<number>();
       }
 
       return new Set(channelMembers.ids);

@@ -4,7 +4,8 @@ import {
   DEFAULT_MESSAGES_LIMIT,
   MESSAGE_MAX_LENGTH,
   Permission,
-  REACTION_EMOJI_MAX_LENGTH
+  REACTION_EMOJI_MAX_LENGTH,
+  STORAGE_MAX_FILES_PER_MESSAGE
 } from '@sharkord/shared';
 import { describe, expect, test } from 'bun:test';
 import { and, eq } from 'drizzle-orm';
@@ -2947,6 +2948,20 @@ describe('messages router', () => {
 
       expect(edited?.content).toBe('Message with one file');
       expect(edited?.files.map((f) => f.id)).toEqual([fileToKeepId]);
+
+      const removedFileRow = await tdb
+        .select()
+        .from(files)
+        .where(eq(files.id, fileToRemoveId))
+        .get();
+      const keptFileRow = await tdb
+        .select()
+        .from(files)
+        .where(eq(files.id, fileToKeepId))
+        .get();
+
+      expect(removedFileRow).toBeUndefined();
+      expect(keptFileRow).toBeDefined();
     });
 
     test('should not remove attachments belonging to a different message', async () => {
@@ -3123,6 +3138,148 @@ describe('messages router', () => {
           removeFileIds: [existing[0]!.fileId]
         })
       ).rejects.toThrow('Message cannot be empty.');
+    });
+
+    test('should reject adding files when user lacks UPLOAD_FILES permission', async () => {
+      const { caller: caller2 } = await initTest(2);
+
+      const messageId = await sendMessage(caller2, {
+        channelId: 1,
+        content: 'User 2 message'
+      });
+
+      await tdb
+        .delete(rolePermissions)
+        .where(
+          and(
+            eq(rolePermissions.roleId, 2),
+            eq(rolePermissions.permission, Permission.UPLOAD_FILES)
+          )
+        );
+
+      await expect(
+        caller2.messages.edit({
+          messageId,
+          content: 'User 2 message with file',
+          files: ['some-temp-file-id']
+        })
+      ).rejects.toThrow('Insufficient permissions');
+    });
+
+    test('should reject adding files in a DM when storageFileSharingInDirectMessages is disabled', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const { channelId } = await caller.dms.open({ userId: 2 });
+
+      const messageId = await sendMessage(caller, {
+        channelId,
+        content: 'DM message'
+      });
+
+      const upload = (await (
+        await uploadFile(
+          new File(['dm file'], 'dm.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      await tdb
+        .update(settings)
+        .set({ storageFileSharingInDirectMessages: false })
+        .execute();
+
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: 'DM message with file',
+          files: [upload.id]
+        })
+      ).rejects.toThrow(
+        'File sharing in direct messages is disabled on this server'
+      );
+    });
+
+    test('should reject when files exceeds STORAGE_MAX_FILES_PER_MESSAGE or contains a non-existent temp file ID', async () => {
+      const { caller } = await initTest(1);
+
+      const messageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Validation target'
+      });
+
+      const tooManyTempIds = Array.from(
+        { length: STORAGE_MAX_FILES_PER_MESSAGE + 1 },
+        (_, i) => `temp-file-${i}`
+      );
+
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: 'Too many temp IDs',
+          files: tooManyTempIds
+        })
+      ).rejects.toThrow();
+
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: 'Non-existent temp ID',
+          files: ['non-existent-temp-file-id']
+        })
+      ).rejects.toThrow('File not found');
+    });
+
+    test('should deduplicate temp file IDs and emit message:updated', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const upload = (await (
+        await uploadFile(
+          new File(['dedupe'], 'dedupe.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const messageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Before dedupe edit'
+      });
+
+      const seen: EventPayloads['message:updated'][] = [];
+      const unregister = eventBus.register(
+        'test-plugin',
+        'message:updated',
+        (payload) => {
+          seen.push(payload);
+        }
+      );
+
+      try {
+        await caller.messages.edit({
+          messageId,
+          content: 'After dedupe edit',
+          files: [upload.id, upload.id]
+        });
+
+        const attached = await tdb
+          .select({ fileId: messageFiles.fileId })
+          .from(messageFiles)
+          .where(eq(messageFiles.messageId, messageId));
+
+        expect(attached).toHaveLength(1);
+        expect(seen).toEqual([
+          {
+            messageId,
+            channelId: 1,
+            userId: 1,
+            editedBy: 1,
+            pluginId: null,
+            content: 'After dedupe edit',
+            textContent: 'After dedupe edit'
+          }
+        ]);
+      } finally {
+        unregister();
+      }
     });
   });
 });

@@ -21,6 +21,7 @@ const getMembersRoute = protectedProcedure
       })
       .from(channels)
       .where(eq(channels.id, input.channelId))
+      .limit(1)
       .get();
 
     invariant(channel, {

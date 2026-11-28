@@ -103,6 +103,21 @@ const MessageEditInline = memo(
       );
     }, [can, channelCan, channel, publicSettings]);
 
+    const remainingExistingFiles = useMemo(
+      () => message.files.filter((file) => !removedFileIds.includes(file.id)),
+      [message.files, removedFileIds]
+    );
+
+    const maxNewFiles = useMemo(() => {
+      const maxFilesPerMessage =
+        publicSettings?.storageMaxFilesPerMessage ?? Number.MAX_SAFE_INTEGER;
+
+      return Math.max(0, maxFilesPerMessage - remainingExistingFiles.length);
+    }, [
+      publicSettings?.storageMaxFilesPerMessage,
+      remainingExistingFiles.length
+    ]);
+
     const {
       files,
       displayItems,
@@ -113,11 +128,11 @@ const MessageEditInline = memo(
       uploadSpeed,
       openFileDialog,
       fileInputProps
-    } = useUploadFiles(message.channelId, containerRef, !canUploadFiles);
-
-    const remainingExistingFiles = useMemo(
-      () => message.files.filter((file) => !removedFileIds.includes(file.id)),
-      [message.files, removedFileIds]
+    } = useUploadFiles(
+      message.channelId,
+      containerRef,
+      !canUploadFiles,
+      maxNewFiles
     );
 
     const handleRemoveExistingFile = useCallback((fileId: number) => {

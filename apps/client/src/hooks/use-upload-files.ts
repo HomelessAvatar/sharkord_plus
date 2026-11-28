@@ -26,7 +26,8 @@ type TDisplayItem = {
 const useUploadFiles = (
   channelId: number,
   containerRef: RefObject<HTMLElement | null>,
-  disabled: boolean = false
+  disabled: boolean = false,
+  maxFilesOverride?: number
 ) => {
   const { t } = useTranslation('common');
 
@@ -65,7 +66,11 @@ const useUploadFiles = (
     (filesToUpload: File[]) => {
       const maxFilesPerMessage =
         settings?.storageMaxFilesPerMessage ?? Number.MAX_SAFE_INTEGER;
-      const remainingSlots = maxFilesPerMessage - filesRef.current.length;
+      const effectiveMaxFiles =
+        maxFilesOverride !== undefined
+          ? Math.min(maxFilesPerMessage, Math.max(0, maxFilesOverride))
+          : maxFilesPerMessage;
+      const remainingSlots = effectiveMaxFiles - filesRef.current.length;
 
       if (remainingSlots <= 0) {
         toast.warning(
@@ -84,7 +89,7 @@ const useUploadFiles = (
 
       return filesToUpload.slice(0, remainingSlots);
     },
-    [settings?.storageMaxFilesPerMessage]
+    [settings?.storageMaxFilesPerMessage, maxFilesOverride]
   );
 
   const removeFile = useCallback((id: string) => {

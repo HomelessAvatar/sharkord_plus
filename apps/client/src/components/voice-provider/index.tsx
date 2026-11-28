@@ -1250,9 +1250,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       localVideoProducer.current?.observer.on('close', async () => {
         voiceLogger.info('webcam: producer closed');
 
-        const trpc = getTRPCClient();
-
         try {
+          const trpc = getTRPCClient();
+
           await trpc.voice.closeProducer.mutate({
             kind: StreamKind.VIDEO
           });
@@ -1637,9 +1637,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       localScreenShareProducer.current?.observer.on('close', async () => {
         voiceLogger.info('screen: producer closed');
 
-        const trpc = getTRPCClient();
-
         try {
+          const trpc = getTRPCClient();
+
           await trpc.voice.closeProducer.mutate({
             kind: StreamKind.SCREEN
           });
@@ -1696,9 +1696,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
           async () => {
             voiceLogger.info('screen audio: producer closed');
 
-            const trpc = getTRPCClient();
-
             try {
+              const trpc = getTRPCClient();
+
               await trpc.voice.closeProducer.mutate({
                 kind: StreamKind.SCREEN_AUDIO
               });
@@ -1929,8 +1929,6 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     async (pendingMedia: TPendingReconnectMedia | null) => {
       if (!pendingMedia) return;
 
-      const trpc = getTRPCClient();
-
       if (pendingMedia.videoStream) {
         if (hasLiveMediaTrack(pendingMedia.videoStream, 'video')) {
           try {
@@ -1938,6 +1936,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
             setLocalVideoStream(pendingMedia.videoStream);
             await produceWebcamStream(pendingMedia.videoStream);
             updateOwnVoiceState({ webcamEnabled: true });
+            const trpc = getTRPCClient();
             await trpc.voice.updateState.mutate({ webcamEnabled: true });
           } catch (error) {
             voiceLogger.error('webcam: resume after reconnect failed', error);
@@ -1969,6 +1968,8 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
               updateOwnVoiceState({ sharingScreen: false });
 
               try {
+                const trpc = getTRPCClient();
+
                 await trpc.voice.updateState.mutate({
                   sharingScreen: false
                 });
@@ -1978,6 +1979,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
             };
 
             updateOwnVoiceState({ sharingScreen: true });
+            const trpc = getTRPCClient();
             await trpc.voice.updateState.mutate({ sharingScreen: true });
           } catch (error) {
             voiceLogger.error('screen: resume after reconnect failed', error);

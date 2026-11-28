@@ -11,8 +11,9 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db';
+import { removeFile } from '../../db/mutations/files';
 import { publishMessage } from '../../db/publishers';
-import { assertDmChannel } from '../../db/queries/dms';
+import { isDirectMessageChannel } from '../../db/queries/dms';
 import { getSettings } from '../../db/queries/server';
 import { messageFiles, messages } from '../../db/schema';
 import { fileManager } from '../../helpers/file-manager';
@@ -39,6 +40,12 @@ const editMessageRoute = protectedProcedure
     })
   )
   .mutation(async ({ input, ctx }) => {
+    const newFiles = Array.from(new Set(input.files ?? []));
+
+    if (newFiles.length > 0) {
+      await ctx.needsPermission(Permission.UPLOAD_FILES);
+    }
+
     const message = await loadMessageForWrite(ctx, input.messageId);
 
     invariant(message.editable, {
@@ -54,7 +61,7 @@ const editMessageRoute = protectedProcedure
         .from(messageFiles)
         .where(eq(messageFiles.messageId, input.messageId)),
       getSettings(),
-      assertDmChannel(message.channelId, ctx.userId)
+      isDirectMessageChannel(message.channelId)
     ]);
 
     const existingFileIds = new Set(existingFiles.map((file) => file.fileId));
@@ -64,12 +71,9 @@ const editMessageRoute = protectedProcedure
     );
     const remainingExistingCount =
       existingFiles.length - validRemoveFileIds.length;
-    const newFiles = input.files ?? [];
     const remainingCount = remainingExistingCount + newFiles.length;
 
     if (newFiles.length > 0) {
-      await ctx.needsPermission(Permission.UPLOAD_FILES);
-
       invariant(settings.storageUploadEnabled, {
         code: 'FORBIDDEN',
         message: 'File uploads are disabled on this server'
@@ -161,6 +165,22 @@ const editMessageRoute = protectedProcedure
           .run();
       }
     });
+
+    if (validRemoveFileIds.length > 0) {
+      const stillReferencedRows = await db
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(inArray(messageFiles.fileId, validRemoveFileIds));
+
+      const stillReferencedIds = new Set(
+        stillReferencedRows.map((row) => row.fileId)
+      );
+      const orphanedFileIds = validRemoveFileIds.filter(
+        (fileId) => !stillReferencedIds.has(fileId)
+      );
+
+      await Promise.all(orphanedFileIds.map((fileId) => removeFile(fileId)));
+    }
 
     if (message.parentMessageId) {
       await followThreadOnEdit({
