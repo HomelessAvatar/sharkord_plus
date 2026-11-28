@@ -67,6 +67,7 @@ import {
 } from './controls-bridge';
 import { FloatingPinnedCard } from './floating-pinned-card';
 import {
+  applyScreenShareDegradationPreference,
   getPreferredScreenCodec,
   getRemoteConsumerTypeKey,
   getScreenShareSimulcastEncodings,
@@ -1286,20 +1287,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
               );
           }
 
-          if (localScreenShareProducer.current?.rtpSender) {
-            try {
-              const sender = localScreenShareProducer.current.rtpSender;
-              const params = sender.getParameters();
-              params.degradationPreference =
-                fps >= 60 ? 'maintain-framerate' : 'balanced';
-              await sender.setParameters(params);
-            } catch (e) {
-              voiceLogger.warn(
-                'screen: failed to set degradationPreference on rtpSender',
-                { error: e }
-              );
-            }
-          }
+          void applyScreenShareDegradationPreference(
+            localScreenShareProducer.current?.rtpSender ?? undefined
+          );
 
           voiceLogger.info('screen: producer created', {
             producerId: localScreenShareProducer.current?.id,

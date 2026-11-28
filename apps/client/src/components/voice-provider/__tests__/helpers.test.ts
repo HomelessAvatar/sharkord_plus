@@ -7,6 +7,7 @@ import type {
   RtpCodecCapability
 } from 'mediasoup-client/types';
 import {
+  applyScreenShareDegradationPreference,
   getOwnedExternalVolumeKeys,
   getPreferredScreenCodec,
   getPreferredVideoCodec,
@@ -398,5 +399,69 @@ describe('getScreenShareSingleEncoding and getScreenShareStartBitrate', () => {
     expect(getScreenShareStartBitrate(8000, 60)).toBe(4000);
     expect(getScreenShareStartBitrate(2000, 60)).toBe(2000);
     expect(getScreenShareStartBitrate(4000, 30)).toBe(1000);
+  });
+});
+
+describe('applyScreenShareDegradationPreference', () => {
+  test('should set degradationPreference to maintain-framerate and call setParameters', async () => {
+    const params: RTCRtpSendParameters = {
+      codecs: [],
+      headerExtensions: [],
+      rtcp: {},
+      transactionId: 'tx-1',
+      encodings: [{ maxBitrate: 4_000_000 }],
+      degradationPreference: 'balanced'
+    };
+    let receivedParams: RTCRtpSendParameters | undefined;
+    const rtpSender = {
+      getParameters: () => params,
+      setParameters: async (nextParams: RTCRtpSendParameters) => {
+        receivedParams = nextParams;
+      }
+    } as unknown as RTCRtpSender;
+
+    await applyScreenShareDegradationPreference(rtpSender);
+
+    expect(receivedParams).toBe(params);
+    expect(receivedParams?.degradationPreference).toBe('maintain-framerate');
+  });
+
+  test('should ignore undefined rtpSender', async () => {
+    await expect(
+      applyScreenShareDegradationPreference(undefined)
+    ).resolves.toBeUndefined();
+  });
+
+  test('should safely catch and ignore errors when getParameters throws', async () => {
+    const rtpSender = {
+      getParameters: () => {
+        throw new Error('getParameters unsupported');
+      },
+      setParameters: async () => {}
+    } as unknown as RTCRtpSender;
+
+    await expect(
+      applyScreenShareDegradationPreference(rtpSender)
+    ).resolves.toBeUndefined();
+  });
+
+  test('should safely catch and ignore errors when setParameters rejects', async () => {
+    const params: RTCRtpSendParameters = {
+      codecs: [],
+      headerExtensions: [],
+      rtcp: {},
+      transactionId: 'tx-2',
+      encodings: []
+    };
+    const rtpSender = {
+      getParameters: () => params,
+      setParameters: async () => {
+        throw new Error('setParameters rejected');
+      }
+    } as unknown as RTCRtpSender;
+
+    await expect(
+      applyScreenShareDegradationPreference(rtpSender)
+    ).resolves.toBeUndefined();
   });
 });

@@ -235,6 +235,21 @@ const getScreenShareStartBitrate = (
     ? Math.min(Math.max(2500, Math.round(maxBitrateKbps * 0.5)), maxBitrateKbps)
     : Math.min(1000, maxBitrateKbps);
 
+const applyScreenShareDegradationPreference = async (
+  rtpSender: RTCRtpSender | undefined
+): Promise<void> => {
+  if (!rtpSender) return;
+
+  try {
+    const params = rtpSender.getParameters();
+
+    params.degradationPreference = 'maintain-framerate';
+    await rtpSender.setParameters(params);
+  } catch {
+    // Some browsers and WebViews omit or reject degradationPreference on RTCRtpSendParameters.
+  }
+};
+
 const getScreenShareSimulcastEncodings = (
   maxBitrate: number,
   targetFramerate?: number
@@ -457,6 +472,7 @@ const resolveVolume = (
 };
 
 export {
+  applyScreenShareDegradationPreference,
   getExternalVolumeKey,
   getInitialStreamPaused,
   getOwnedExternalVolumeKeys,
