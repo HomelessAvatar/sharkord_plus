@@ -498,6 +498,33 @@ const resolveVolume = (
   return 100;
 };
 
+const replaceLocalProducerTrack = async (
+  producer:
+    | {
+        closed?: boolean;
+        track?: MediaStreamTrack | null;
+        replaceTrack: (options: { track: MediaStreamTrack }) => Promise<void>;
+      }
+    | undefined,
+  newTrack: MediaStreamTrack
+): Promise<boolean> => {
+  if (!producer || producer.closed) return false;
+
+  const oldTrack = producer.track;
+
+  try {
+    await producer.replaceTrack({ track: newTrack });
+
+    if (oldTrack && oldTrack !== newTrack) {
+      oldTrack.stop();
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export {
   applyScreenShareDegradationPreference,
   clampVolumePercent,
@@ -530,6 +557,7 @@ export {
   normalizeStreamQuality,
   parseStreamQualityDropdownValue,
   percentToGain,
+  replaceLocalProducerTrack,
   resolveVolume,
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,

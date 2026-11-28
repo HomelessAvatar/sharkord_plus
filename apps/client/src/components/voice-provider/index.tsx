@@ -83,6 +83,7 @@ import {
   loadStreamQualitiesFromStorage,
   normalizeStreamQuality,
   percentToGain,
+  replaceLocalProducerTrack,
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,
   setRecordFlag,
@@ -614,6 +615,13 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   );
   const nsAudioContextsRef = useRef<AudioContext[]>([]);
   const micMutedRef = useRef(ownVoiceState.micMuted);
+  const localVideoStreamRef = useRef<MediaStream | undefined>(localVideoStream);
+  const prevMicrophoneIdRef = useRef(devices.microphoneId);
+  const prevWebcamIdRef = useRef(devices.webcamId);
+
+  useEffect(() => {
+    localVideoStreamRef.current = localVideoStream;
+  }, [localVideoStream]);
 
   const syncTransmitMicrophoneTrackState = useCallback(() => {
     const track = transmitMicrophoneTrackRef.current;
@@ -689,243 +697,167 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     );
   }, [devices.micInputGain]);
 
-  const startMicStream = useCallback(async () => {
-    try {
-      voiceLogger.info('mic: starting');
-      cleanupMicProcessingResources();
+  const captureProcessedMicStream = useCallback(async () => {
+    const useNsChain =
+      devices.noiseSuppression === NoiseSuppression.DTLN ||
+      devices.noiseSuppression === NoiseSuppression.RNNOISE;
+    const useStandardNs =
+      devices.noiseSuppression === NoiseSuppression.STANDARD;
+    const useDtln = devices.noiseSuppression === NoiseSuppression.DTLN;
 
-      const useNsChain =
-        devices.noiseSuppression === NoiseSuppression.DTLN ||
-        devices.noiseSuppression === NoiseSuppression.RNNOISE;
-      const useStandardNs =
-        devices.noiseSuppression === NoiseSuppression.STANDARD;
-      const useDtln = devices.noiseSuppression === NoiseSuppression.DTLN;
+    const hasSpecificMic =
+      !!devices.microphoneId && devices.microphoneId !== 'default';
 
-      const hasSpecificMic =
-        !!devices.microphoneId && devices.microphoneId !== 'default';
+    const micStreamConstraints: MediaStreamConstraints = {
+      audio: {
+        deviceId: hasSpecificMic ? { exact: devices.microphoneId } : undefined,
+        autoGainControl: devices.autoGainControl,
+        echoCancellation: devices.echoCancellation,
+        noiseSuppression: useStandardNs,
+        sampleRate: useDtln ? 16000 : undefined,
+        channelCount: 1,
+        // @ts-expect-error - Chromium-specific WebRTC constraint to prevent communication audio ducking
+        googDucking: false
+      },
+      video: false
+    };
 
-      const micStreamConstraints: MediaStreamConstraints = {
-        audio: {
-          deviceId: hasSpecificMic
-            ? { exact: devices.microphoneId }
-            : undefined,
-          autoGainControl: devices.autoGainControl,
-          echoCancellation: devices.echoCancellation,
-          noiseSuppression: useStandardNs,
-          sampleRate: useDtln ? 16000 : undefined,
-          channelCount: 1,
-          // @ts-expect-error - Chromium-specific WebRTC constraint to prevent communication audio ducking
-          googDucking: false
-        },
-        video: false
-      };
+    voiceLogger.info('mic: requesting stream', {
+      constraints: micStreamConstraints
+    });
 
-      voiceLogger.info('mic: requesting stream', {
-        constraints: micStreamConstraints
+    const rawStream =
+      await navigator.mediaDevices.getUserMedia(micStreamConstraints);
+
+    voiceLogger.info('mic: stream obtained', {
+      trackId: rawStream.getAudioTracks()[0]?.id,
+      label: rawStream.getAudioTracks()[0]?.label
+    });
+
+    const rawAudioTrack = rawStream.getAudioTracks()[0];
+
+    if (!rawAudioTrack) {
+      rawStream.getTracks().forEach((track) => track.stop());
+      throw new Error('Failed to obtain audio track from microphone');
+    }
+
+    const micInputGain = devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN;
+    const shouldUseGainNode = micInputGain !== DEFAULT_MIC_INPUT_GAIN;
+    const shouldUseNoiseGate = !!devices.noiseGateEnabled;
+    const noiseGateAvailability = getNoiseGateWorkletAvailabilitySnapshot();
+    const canUseNoiseGate =
+      shouldUseNoiseGate && noiseGateAvailability.available;
+    let transmitTrack: MediaStreamTrack = rawAudioTrack;
+    let transmitStream: MediaStream = rawStream;
+    let audioContext: AudioContext | null = null;
+    let gainNode: GainNode | null = null;
+    let noiseGateNode: AudioWorkletNode | null = null;
+    let nsAudioContexts: AudioContext[] = [];
+
+    if (shouldUseNoiseGate && !noiseGateAvailability.available) {
+      voiceLogger.warn('mic: noise gate unavailable, using ungated stream', {
+        reason: noiseGateAvailability.reason
       });
+    }
 
-      const rawStream =
-        await navigator.mediaDevices.getUserMedia(micStreamConstraints);
+    if (shouldUseGainNode || canUseNoiseGate) {
+      try {
+        audioContext = new window.AudioContext();
+        const source = audioContext.createMediaStreamSource(rawStream);
+        const createdGainNode = audioContext.createGain();
+        createdGainNode.gain.value = percentToGain(micInputGain);
+        const destination = audioContext.createMediaStreamDestination();
 
-      voiceLogger.info('mic: stream obtained', {
-        trackId: rawStream.getAudioTracks()[0]?.id,
-        label: rawStream.getAudioTracks()[0]?.label
-      });
+        source.connect(createdGainNode);
 
-      rawMicrophoneStreamRef.current = rawStream;
+        if (canUseNoiseGate) {
+          try {
+            noiseGateNode = await createNoiseGateWorkletNode(audioContext, {
+              enabled: true,
+              thresholdDb: clampMicrophoneDecibels(
+                devices.noiseGateThresholdDb ??
+                  MICROPHONE_GATE_DEFAULT_THRESHOLD_DB
+              ),
+              holdMs: MICROPHONE_GATE_CLOSE_HOLD_MS
+            });
 
-      const rawAudioTrack = rawStream.getAudioTracks()[0];
+            createdGainNode.connect(noiseGateNode);
+            noiseGateNode.connect(destination);
+          } catch (error) {
+            voiceLogger.error(
+              'mic: noise gate worklet failed, using ungated stream',
+              error
+            );
+            markNoiseGateWorkletUnavailable(
+              'Failed to initialize the noise gate audio processor.'
+            );
+            createdGainNode.connect(destination);
+          }
+        } else {
+          createdGainNode.connect(destination);
+        }
 
-      if (rawAudioTrack) {
-        const micInputGain = devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN;
-        const shouldUseGainNode = micInputGain !== DEFAULT_MIC_INPUT_GAIN;
-        const shouldUseNoiseGate = !!devices.noiseGateEnabled;
-        const noiseGateAvailability = getNoiseGateWorkletAvailabilitySnapshot();
-        const canUseNoiseGate =
-          shouldUseNoiseGate && noiseGateAvailability.available;
-        let transmitTrack: MediaStreamTrack = rawAudioTrack;
-        let transmitStream: MediaStream = rawStream;
+        const processedTrack = destination.stream.getAudioTracks()[0];
 
-        if (shouldUseNoiseGate && !noiseGateAvailability.available) {
+        if (processedTrack) {
+          gainNode = createdGainNode;
+          transmitTrack = processedTrack;
+          transmitStream = destination.stream;
+        } else {
+          noiseGateNode?.disconnect();
+          noiseGateNode = null;
+          createdGainNode.disconnect();
+          audioContext.close();
+          audioContext = null;
           voiceLogger.warn(
-            'mic: noise gate unavailable, using ungated stream',
-            {
-              reason: noiseGateAvailability.reason
-            }
+            'mic: audio processing produced no track, using raw stream'
           );
         }
-
-        if (shouldUseGainNode || canUseNoiseGate) {
-          let audioContext: AudioContext | null = null;
-
-          try {
-            audioContext = new window.AudioContext();
-            const source = audioContext.createMediaStreamSource(rawStream);
-            const gainNode = audioContext.createGain();
-            gainNode.gain.value = percentToGain(micInputGain);
-            const destination = audioContext.createMediaStreamDestination();
-
-            source.connect(gainNode);
-
-            let noiseGateNode: AudioWorkletNode | null = null;
-
-            if (canUseNoiseGate) {
-              try {
-                noiseGateNode = await createNoiseGateWorkletNode(audioContext, {
-                  enabled: true,
-                  thresholdDb: clampMicrophoneDecibels(
-                    devices.noiseGateThresholdDb ??
-                      MICROPHONE_GATE_DEFAULT_THRESHOLD_DB
-                  ),
-                  holdMs: MICROPHONE_GATE_CLOSE_HOLD_MS
-                });
-
-                gainNode.connect(noiseGateNode);
-                noiseGateNode.connect(destination);
-              } catch (error) {
-                voiceLogger.error(
-                  'mic: noise gate worklet failed, using ungated stream',
-                  error
-                );
-                markNoiseGateWorkletUnavailable(
-                  'Failed to initialize the noise gate audio processor.'
-                );
-                gainNode.connect(destination);
-              }
-            } else {
-              gainNode.connect(destination);
-            }
-
-            const processedTrack = destination.stream.getAudioTracks()[0];
-
-            if (processedTrack) {
-              microphoneNoiseGateAudioContextRef.current = audioContext;
-              microphoneGainNodeRef.current = gainNode;
-              microphoneNoiseGateWorkletNodeRef.current = noiseGateNode;
-              transmitTrack = processedTrack;
-              transmitStream = destination.stream;
-            } else {
-              noiseGateNode?.disconnect();
-              gainNode.disconnect();
-              audioContext.close();
-              audioContext = null;
-              voiceLogger.warn(
-                'mic: audio processing produced no track, using raw stream'
-              );
-            }
-          } catch (error) {
-            if (audioContext) {
-              audioContext.close();
-            }
-
-            voiceLogger.error(
-              'mic: audio processing graph failed, using raw stream',
-              error
-            );
-          }
+      } catch (error) {
+        if (audioContext) {
+          audioContext.close();
+          audioContext = null;
         }
 
-        if (useNsChain) {
-          voiceLogger.info('mic: setting up noise suppression', {
-            type: devices.noiseSuppression
-          });
-
-          try {
-            const chain = await createNsChain(
-              devices.noiseSuppression,
-              transmitStream
-            );
-            nsAudioContextsRef.current = chain.contexts;
-            transmitTrack = chain.outputTrack;
-            transmitStream = new MediaStream([chain.outputTrack]);
-            voiceLogger.info('mic: noise suppression ready');
-          } catch (nsError) {
-            voiceLogger.warn('mic: noise suppression setup failed', {
-              error: nsError
-            });
-          }
-        }
-
-        transmitMicrophoneTrackRef.current = transmitTrack;
-        setLocalAudioStream(transmitStream);
-        syncTransmitMicrophoneTrackState();
-
-        voiceLogger.info('mic: audio track obtained', {
-          trackId: rawAudioTrack.id,
-          readyState: rawAudioTrack.readyState,
-          settings: rawAudioTrack.getSettings()
-        });
-
-        if (!producerTransport.current) {
-          throw new Error('Producer transport is not available');
-        }
-
-        localAudioProducer.current = await producerTransport.current.produce({
-          track: transmitTrack,
-          encodings: [
-            {
-              priority: 'high',
-              networkPriority: 'high',
-              maxBitrate: 128000
-            }
-          ],
-          codecOptions: {
-            opusStereo: false,
-            opusFec: true,
-            opusDtx: false,
-            opusMaxPlaybackRate: 48000,
-            opusMaxAverageBitrate: 128000
-          },
-          appData: { kind: StreamKind.AUDIO }
-        });
-
-        voiceLogger.info('mic: producer created', {
-          producerId: localAudioProducer.current.id
-        });
-
-        localAudioProducer.current?.observer.on('close', async () => {
-          voiceLogger.info('mic: producer closed');
-
-          const trpc = getTRPCClient();
-
-          try {
-            await trpc.voice.closeProducer.mutate({
-              kind: StreamKind.AUDIO
-            });
-          } catch (error) {
-            voiceLogger.error(
-              'mic: closing producer on the server failed',
-              error
-            );
-          }
-        });
-
-        rawAudioTrack.onended = () => {
-          voiceLogger.warn('mic: track ended, cleaning up');
-
-          transmitStream.getAudioTracks().forEach((track) => {
-            track.stop();
-          });
-          cleanupMicProcessingResources();
-          localAudioProducer.current?.close();
-
-          setLocalAudioStream(undefined);
-        };
-      } else {
-        rawStream.getTracks().forEach((track) => track.stop());
-        throw new Error('Failed to obtain audio track from microphone');
+        voiceLogger.error(
+          'mic: audio processing graph failed, using raw stream',
+          error
+        );
       }
-    } catch (error) {
-      cleanupMicProcessingResources();
-      setLocalAudioStream(undefined);
-      voiceLogger.error('mic: start failed', error);
     }
+
+    if (useNsChain) {
+      voiceLogger.info('mic: setting up noise suppression', {
+        type: devices.noiseSuppression
+      });
+
+      try {
+        const chain = await createNsChain(
+          devices.noiseSuppression,
+          transmitStream
+        );
+        nsAudioContexts = chain.contexts;
+        transmitTrack = chain.outputTrack;
+        transmitStream = new MediaStream([chain.outputTrack]);
+        voiceLogger.info('mic: noise suppression ready');
+      } catch (nsError) {
+        voiceLogger.warn('mic: noise suppression setup failed', {
+          error: nsError
+        });
+      }
+    }
+
+    return {
+      rawStream,
+      rawAudioTrack,
+      transmitStream,
+      transmitTrack,
+      audioContext,
+      gainNode,
+      noiseGateNode,
+      nsAudioContexts
+    };
   }, [
-    cleanupMicProcessingResources,
-    producerTransport,
-    setLocalAudioStream,
-    localAudioProducer,
-    syncTransmitMicrophoneTrackState,
     devices.microphoneId,
     devices.autoGainControl,
     devices.echoCancellation,
@@ -933,6 +865,203 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     devices.noiseSuppression,
     devices.noiseGateEnabled,
     devices.noiseGateThresholdDb
+  ]);
+
+  const releaseCapturedMicResources = useCallback(
+    (captured: {
+      rawStream: MediaStream;
+      transmitTrack: MediaStreamTrack;
+      audioContext: AudioContext | null;
+      gainNode: GainNode | null;
+      noiseGateNode: AudioWorkletNode | null;
+      nsAudioContexts: AudioContext[];
+    }) => {
+      captured.noiseGateNode?.disconnect();
+      captured.gainNode?.disconnect();
+      captured.audioContext?.close();
+      captured.nsAudioContexts.forEach((ctx) => ctx.close());
+      captured.rawStream.getTracks().forEach((track) => track.stop());
+      captured.transmitTrack.stop();
+    },
+    []
+  );
+
+  const applyCapturedMicResources = useCallback(
+    (captured: {
+      rawStream: MediaStream;
+      rawAudioTrack: MediaStreamTrack;
+      transmitStream: MediaStream;
+      transmitTrack: MediaStreamTrack;
+      audioContext: AudioContext | null;
+      gainNode: GainNode | null;
+      noiseGateNode: AudioWorkletNode | null;
+      nsAudioContexts: AudioContext[];
+    }) => {
+      rawMicrophoneStreamRef.current = captured.rawStream;
+      microphoneNoiseGateAudioContextRef.current = captured.audioContext;
+      microphoneGainNodeRef.current = captured.gainNode;
+      microphoneNoiseGateWorkletNodeRef.current = captured.noiseGateNode;
+      nsAudioContextsRef.current = captured.nsAudioContexts;
+      transmitMicrophoneTrackRef.current = captured.transmitTrack;
+      setLocalAudioStream(captured.transmitStream);
+      syncTransmitMicrophoneTrackState();
+
+      captured.rawAudioTrack.onended = () => {
+        voiceLogger.warn('mic: track ended, cleaning up');
+
+        captured.transmitStream.getAudioTracks().forEach((track) => {
+          track.stop();
+        });
+        cleanupMicProcessingResources();
+        localAudioProducer.current?.close();
+
+        setLocalAudioStream(undefined);
+      };
+    },
+    [
+      cleanupMicProcessingResources,
+      localAudioProducer,
+      setLocalAudioStream,
+      syncTransmitMicrophoneTrackState
+    ]
+  );
+
+  const startMicStream = useCallback(async () => {
+    try {
+      voiceLogger.info('mic: starting');
+      cleanupMicProcessingResources();
+
+      const captured = await captureProcessedMicStream();
+
+      applyCapturedMicResources(captured);
+
+      voiceLogger.info('mic: audio track obtained', {
+        trackId: captured.rawAudioTrack.id,
+        readyState: captured.rawAudioTrack.readyState,
+        settings: captured.rawAudioTrack.getSettings()
+      });
+
+      if (!producerTransport.current) {
+        throw new Error('Producer transport is not available');
+      }
+
+      localAudioProducer.current = await producerTransport.current.produce({
+        track: captured.transmitTrack,
+        encodings: [
+          {
+            priority: 'high',
+            networkPriority: 'high',
+            maxBitrate: 128000
+          }
+        ],
+        codecOptions: {
+          opusStereo: false,
+          opusFec: true,
+          opusDtx: false,
+          opusMaxPlaybackRate: 48000,
+          opusMaxAverageBitrate: 128000
+        },
+        appData: { kind: StreamKind.AUDIO }
+      });
+
+      voiceLogger.info('mic: producer created', {
+        producerId: localAudioProducer.current.id
+      });
+
+      localAudioProducer.current?.observer.on('close', async () => {
+        voiceLogger.info('mic: producer closed');
+
+        const trpc = getTRPCClient();
+
+        try {
+          await trpc.voice.closeProducer.mutate({
+            kind: StreamKind.AUDIO
+          });
+        } catch (error) {
+          voiceLogger.error(
+            'mic: closing producer on the server failed',
+            error
+          );
+        }
+      });
+    } catch (error) {
+      cleanupMicProcessingResources();
+      setLocalAudioStream(undefined);
+      voiceLogger.error('mic: start failed', error);
+    }
+  }, [
+    applyCapturedMicResources,
+    captureProcessedMicStream,
+    cleanupMicProcessingResources,
+    producerTransport,
+    setLocalAudioStream,
+    localAudioProducer
+  ]);
+
+  useEffect(() => {
+    if (prevMicrophoneIdRef.current === devices.microphoneId) return;
+
+    prevMicrophoneIdRef.current = devices.microphoneId;
+
+    const producer = localAudioProducer.current;
+
+    if (!producer || producer.closed) return;
+
+    let cancelled = false;
+
+    const hotSwapMicDevice = async () => {
+      try {
+        voiceLogger.info('mic: hot-swapping device', {
+          deviceId: devices.microphoneId
+        });
+
+        const captured = await captureProcessedMicStream();
+
+        if (
+          cancelled ||
+          producer.closed ||
+          localAudioProducer.current !== producer
+        ) {
+          releaseCapturedMicResources(captured);
+          return;
+        }
+
+        captured.transmitTrack.enabled = !micMutedRef.current;
+
+        const replaced = await replaceLocalProducerTrack(
+          producer,
+          captured.transmitTrack
+        );
+
+        if (!replaced) {
+          releaseCapturedMicResources(captured);
+          voiceLogger.warn('mic: hot-swap replaceTrack failed');
+          return;
+        }
+
+        cleanupMicProcessingResources();
+        applyCapturedMicResources(captured);
+
+        voiceLogger.info('mic: hot-swap complete', {
+          trackId: captured.rawAudioTrack.id
+        });
+      } catch (error) {
+        voiceLogger.error('mic: hot-swap failed', error);
+      }
+    };
+
+    void hotSwapMicDevice();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyCapturedMicResources,
+    captureProcessedMicStream,
+    cleanupMicProcessingResources,
+    devices.microphoneId,
+    localAudioProducer,
+    releaseCapturedMicResources
   ]);
 
   const startWebcamStream = useCallback(async () => {
@@ -1084,6 +1213,102 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
 
     setLocalVideoStream(undefined);
   }, [localVideoStream, setLocalVideoStream, localVideoProducer]);
+
+  useEffect(() => {
+    if (prevWebcamIdRef.current === devices.webcamId) return;
+
+    prevWebcamIdRef.current = devices.webcamId;
+
+    const producer = localVideoProducer.current;
+
+    if (!producer || producer.closed) return;
+
+    let cancelled = false;
+
+    const hotSwapWebcamDevice = async () => {
+      try {
+        const hasSpecificWebcam =
+          !!devices?.webcamId && devices.webcamId !== 'default';
+
+        const webcamConstraints: MediaStreamConstraints = {
+          video: {
+            deviceId: hasSpecificWebcam
+              ? { exact: devices.webcamId }
+              : undefined,
+            frameRate: devices.webcamFramerate,
+            ...getResWidthHeight(devices?.webcamResolution)
+          },
+          audio: false
+        };
+
+        voiceLogger.info('webcam: hot-swapping device', {
+          deviceId: devices.webcamId
+        });
+
+        const stream =
+          await navigator.mediaDevices.getUserMedia(webcamConstraints);
+        const newVideoTrack = stream.getVideoTracks()[0];
+
+        if (
+          !newVideoTrack ||
+          cancelled ||
+          producer.closed ||
+          localVideoProducer.current !== producer
+        ) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        const replaced = await replaceLocalProducerTrack(
+          producer,
+          newVideoTrack
+        );
+
+        if (!replaced) {
+          stream.getTracks().forEach((track) => track.stop());
+          voiceLogger.warn('webcam: hot-swap replaceTrack failed');
+          return;
+        }
+
+        localVideoStreamRef.current?.getTracks().forEach((track) => {
+          if (track !== newVideoTrack) {
+            track.stop();
+          }
+        });
+
+        setLocalVideoStream(stream);
+
+        newVideoTrack.onended = () => {
+          voiceLogger.warn('webcam: track ended, cleaning up');
+
+          stream.getVideoTracks().forEach((track) => {
+            track.stop();
+          });
+          localVideoProducer.current?.close();
+
+          setLocalVideoStream(undefined);
+        };
+
+        voiceLogger.info('webcam: hot-swap complete', {
+          trackId: newVideoTrack.id
+        });
+      } catch (error) {
+        voiceLogger.error('webcam: hot-swap failed', error);
+      }
+    };
+
+    void hotSwapWebcamDevice();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    devices.webcamFramerate,
+    devices.webcamId,
+    devices.webcamResolution,
+    localVideoProducer,
+    setLocalVideoStream
+  ]);
 
   const stopScreenShareStream = useCallback(() => {
     voiceLogger.info('screen: stopping');

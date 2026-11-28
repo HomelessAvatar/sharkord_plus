@@ -24,6 +24,7 @@ import {
   MAX_MIC_INPUT_GAIN,
   MAX_VOLUME_PERCENT,
   percentToGain,
+  replaceLocalProducerTrack,
   resolveVolume
 } from '../helpers';
 
@@ -516,5 +517,104 @@ describe('percentToGain', () => {
     expect(percentToGain(Number.NaN)).toBe(1);
     expect(percentToGain(Number.POSITIVE_INFINITY)).toBe(1);
     expect(percentToGain(Number.NEGATIVE_INFINITY)).toBe(1);
+  });
+});
+
+describe('replaceLocalProducerTrack', () => {
+  const createMockTrack = (id: string) => {
+    let stopped = false;
+
+    return {
+      track: {
+        id,
+        stop: () => {
+          stopped = true;
+        }
+      } as unknown as MediaStreamTrack,
+      isStopped: () => stopped
+    };
+  };
+
+  test('should return false when producer is undefined or closed', async () => {
+    const newTrack = createMockTrack('new').track;
+
+    expect(await replaceLocalProducerTrack(undefined, newTrack)).toBe(false);
+
+    let replaceCalled = false;
+    const closedProducer = {
+      closed: true,
+      track: createMockTrack('old').track,
+      replaceTrack: async () => {
+        replaceCalled = true;
+      }
+    };
+
+    expect(await replaceLocalProducerTrack(closedProducer, newTrack)).toBe(
+      false
+    );
+    expect(replaceCalled).toBe(false);
+  });
+
+  test('should call replaceTrack, stop oldTrack when different, and return true', async () => {
+    const oldTrackMock = createMockTrack('old');
+    const newTrackMock = createMockTrack('new');
+    let replacedWith: MediaStreamTrack | undefined;
+
+    const producer = {
+      closed: false,
+      track: oldTrackMock.track,
+      replaceTrack: async ({ track }: { track: MediaStreamTrack }) => {
+        replacedWith = track;
+      }
+    };
+
+    const result = await replaceLocalProducerTrack(
+      producer,
+      newTrackMock.track
+    );
+
+    expect(result).toBe(true);
+    expect(replacedWith).toBe(newTrackMock.track);
+    expect(oldTrackMock.isStopped()).toBe(true);
+    expect(newTrackMock.isStopped()).toBe(false);
+  });
+
+  test('should not stop oldTrack and should return false if replaceTrack rejects', async () => {
+    const oldTrackMock = createMockTrack('old');
+    const newTrackMock = createMockTrack('new');
+
+    const producer = {
+      closed: false,
+      track: oldTrackMock.track,
+      replaceTrack: async () => {
+        throw new Error('replaceTrack failed');
+      }
+    };
+
+    const result = await replaceLocalProducerTrack(
+      producer,
+      newTrackMock.track
+    );
+
+    expect(result).toBe(false);
+    expect(oldTrackMock.isStopped()).toBe(false);
+  });
+
+  test('should not stop oldTrack when oldTrack === newTrack', async () => {
+    const sameTrackMock = createMockTrack('same');
+
+    const producer = {
+      closed: false,
+      track: sameTrackMock.track,
+      replaceTrack: async () => {}
+    };
+
+    const result = await replaceLocalProducerTrack(
+      producer,
+      sameTrackMock.track
+    );
+
+    expect(result).toBe(true);
+    expect(sameTrackMock.isStopped()).toBe(false);
   });
 });
