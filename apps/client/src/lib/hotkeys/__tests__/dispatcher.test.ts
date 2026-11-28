@@ -80,6 +80,12 @@ const PTT = {
   mode: 'hold'
 } as const;
 
+const PTM = {
+  id: CoreHotkeyAction.PUSH_TO_MUTE,
+  label: 'Push to mute',
+  mode: 'hold'
+} as const;
+
 let restoreStorage: () => void;
 
 beforeEach(() => {
@@ -369,5 +375,22 @@ describe('hotkey dispatcher', () => {
     dispatcher.reconnect();
 
     expect(fake.reconnectCount()).toBe(1);
+  });
+
+  it('dispatches hold down/up phases for CoreHotkeyAction.PUSH_TO_MUTE', () => {
+    expect<string>(CoreHotkeyAction.PUSH_TO_MUTE).toBe('core:push-to-mute');
+
+    const dispatcher = createHotkeyDispatcher();
+    const fake = createFakeSource();
+    const calls: THotkeyPhase[] = [];
+
+    dispatcher.registerAction(PTM, (phase) => calls.push(phase));
+    dispatcher.setSource(fake.source);
+    fake.connect();
+
+    fake.press(PTM.id, 'down');
+    fake.press(PTM.id, 'up');
+
+    expect(calls).toEqual(['down', 'up']);
   });
 });

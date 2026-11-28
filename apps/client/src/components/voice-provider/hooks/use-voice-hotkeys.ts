@@ -27,6 +27,7 @@ const useVoiceHotkeys = ({
   const toggleMicRef = useRef(toggleMic);
   const wantMicMutedRef = useRef(true);
   const isReconcilingRef = useRef(false);
+  const mutedByPushToMuteRef = useRef(false);
 
   toggleMicRef.current = toggleMic;
 
@@ -69,6 +70,7 @@ const useVoiceHotkeys = ({
       return;
     }
 
+    mutedByPushToMuteRef.current = false;
     wantMicMutedRef.current = true;
     reconcileMic();
   }, [isPushToTalk, currentVoiceChannelId, reconcileMic]);
@@ -81,6 +83,7 @@ const useVoiceHotkeys = ({
       return;
     }
 
+    mutedByPushToMuteRef.current = false;
     toggleMic();
   }, [isPushToTalk, toggleMic]);
 
@@ -92,6 +95,29 @@ const useVoiceHotkeys = ({
     (phase: THotkeyPhase) => {
       wantMicMutedRef.current = phase === 'up';
       reconcileMic();
+    },
+    [reconcileMic]
+  );
+
+  const handlePushToMute = useCallback(
+    (phase: THotkeyPhase) => {
+      if (phase === 'down') {
+        const { micMuted } = ownVoiceStateSelector(store.getState());
+
+        if (!micMuted) {
+          mutedByPushToMuteRef.current = true;
+          wantMicMutedRef.current = true;
+          reconcileMic();
+        }
+
+        return;
+      }
+
+      if (mutedByPushToMuteRef.current) {
+        mutedByPushToMuteRef.current = false;
+        wantMicMutedRef.current = false;
+        reconcileMic();
+      }
     },
     [reconcileMic]
   );
@@ -122,6 +148,16 @@ const useVoiceHotkeys = ({
     },
     handlePushToTalk,
     isPushToTalk
+  );
+
+  useHotkeyAction(
+    {
+      id: CoreHotkeyAction.PUSH_TO_MUTE,
+      label: t('hotkeyPushToMute'),
+      mode: 'hold'
+    },
+    handlePushToMute,
+    !isPushToTalk
   );
 };
 

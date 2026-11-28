@@ -657,6 +657,7 @@
   "hotkeyToggleMic": "Activar o silenciar micrófono",
   "hotkeyToggleSound": "Activar o desactivar ensordecimiento",
   "hotkeyPushToTalk": "Pulsar para hablar",
+  "hotkeyPushToMute": "Pulsar para silenciar",
   "hotkeyNotBound": "Sin asignar",
   "hotkeyRecording": "Pulsa una tecla...",
   "hotkeyClear": "Borrar atajo",

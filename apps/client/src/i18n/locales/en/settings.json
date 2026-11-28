@@ -657,6 +657,7 @@
   "hotkeyToggleMic": "Toggle microphone",
   "hotkeyToggleSound": "Toggle deafen",
   "hotkeyPushToTalk": "Push to talk",
+  "hotkeyPushToMute": "Push to mute",
   "hotkeyNotBound": "Not bound",
   "hotkeyRecording": "Press a key...",
   "hotkeyClear": "Clear hotkey",

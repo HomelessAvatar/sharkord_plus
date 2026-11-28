@@ -657,6 +657,7 @@
   "hotkeyToggleMic": "Ligar ou silenciar microfone",
   "hotkeyToggleSound": "Ligar ou desligar o áudio",
   "hotkeyPushToTalk": "Apertar para falar",
+  "hotkeyPushToMute": "Apertar para silenciar",
   "hotkeyNotBound": "Sem atalho",
   "hotkeyRecording": "Pressione uma tecla...",
   "hotkeyClear": "Limpar atalho",

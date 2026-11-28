@@ -5,7 +5,8 @@ enum HotkeyGroup {
 enum CoreHotkeyAction {
   TOGGLE_MIC = `${HotkeyGroup.CORE}:toggle-mic`,
   TOGGLE_SOUND = `${HotkeyGroup.CORE}:toggle-sound`,
-  PUSH_TO_TALK = `${HotkeyGroup.CORE}:push-to-talk`
+  PUSH_TO_TALK = `${HotkeyGroup.CORE}:push-to-talk`,
+  PUSH_TO_MUTE = `${HotkeyGroup.CORE}:push-to-mute`
 }
 
 const getHotkeyActionGroup = (actionId: string) => {

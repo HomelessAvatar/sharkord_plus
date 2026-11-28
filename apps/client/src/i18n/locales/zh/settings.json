@@ -657,6 +657,7 @@
   "hotkeyToggleMic": "开启或关闭麦克风",
   "hotkeyToggleSound": "开启或关闭耳机静音",
   "hotkeyPushToTalk": "按键说话",
+  "hotkeyPushToMute": "按键静音",
   "hotkeyNotBound": "未绑定",
   "hotkeyRecording": "请按下按键...",
   "hotkeyClear": "清除快捷键",

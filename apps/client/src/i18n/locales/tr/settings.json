@@ -653,6 +653,7 @@
   "hotkeyToggleMic": "Mikrofonu aç/kapat",
   "hotkeyToggleSound": "Sağırlaştırmayı aç/kapat",
   "hotkeyPushToTalk": "Bas konuş",
+  "hotkeyPushToMute": "Bas sustur",
   "hotkeyNotBound": "Atanmadı",
   "hotkeyRecording": "Bir tuşa basın...",
   "hotkeyClear": "Kısayol tuşunu temizle",
