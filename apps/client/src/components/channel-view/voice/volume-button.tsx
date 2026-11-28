@@ -1,3 +1,4 @@
+import { MAX_VOLUME_PERCENT } from '@/components/voice-provider/helpers';
 import {
   useVolumeControl,
   type TVolumeKey
@@ -77,11 +78,11 @@ const VolumeButton = memo(
               value={[volume]}
               onValueChange={handleVolumeChange}
               min={0}
-              max={100}
+              max={MAX_VOLUME_PERCENT}
               step={1}
               className="flex-1 cursor-pointer"
             />
-            <span className="text-xs text-muted-foreground w-8 text-right">
+            <span className="text-xs text-muted-foreground w-10 text-right">
               {volume}%
             </span>
           </div>

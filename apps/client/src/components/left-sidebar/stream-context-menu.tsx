@@ -1,4 +1,5 @@
 import { UserAvatar } from '@/components/user-avatar';
+import { MAX_VOLUME_PERCENT } from '@/components/voice-provider/helpers';
 import { useStreamVolumeControl } from '@/components/voice-provider/hooks/use-stream-volume-control';
 import {
   Button,
@@ -99,7 +100,7 @@ const StreamContextMenu = (props: TStreamContextMenuProps) => {
             value={[volume]}
             onValueChange={([val]) => setVolume(val ?? 0)}
             min={0}
-            max={100}
+            max={MAX_VOLUME_PERCENT}
             step={1}
           />
           <div className="mt-2 flex items-center justify-between">

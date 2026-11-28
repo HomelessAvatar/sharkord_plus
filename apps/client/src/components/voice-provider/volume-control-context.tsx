@@ -19,22 +19,28 @@ import { useSelector } from 'react-redux';
 import {
   getExternalVolumeKey as buildExternalVolumeKey,
   getUserScreenVolumeKey as buildUserScreenVolumeKey,
+  clampVolumePercent,
   getOwnedExternalVolumeKeys,
+  MASTER_VOLUME_KEY,
   resolveVolume
 } from './helpers';
 
 // volume keys are string-based for persistence
 // user volumes: "user-{userId}"
 // external stream volumes: "external-{pluginId}-{key}"
+// master volume: "__master__"
 type TVolumeKey = string;
 
 type TVolumeSettings = Record<TVolumeKey, number>;
 
 type TVolumeControlContext = {
   volumes: TVolumeSettings;
+  masterVolume: number;
   getVolume: (key: TVolumeKey) => number;
   setVolume: (key: TVolumeKey, volume: number) => void;
+  setMasterVolume: (volume: number) => void;
   toggleMute: (key: TVolumeKey) => void;
+  toggleMasterMute: () => void;
   getUserVolumeKey: (userId: number) => TVolumeKey;
   getUserScreenVolumeKey: (userId: number) => TVolumeKey;
   getExternalVolumeKey: (pluginId: string, key: string) => TVolumeKey;
@@ -88,17 +94,31 @@ const VolumeControlProvider = memo(
       [volumes, ownedKeys, muteStreamAudioByDefault]
     );
 
+    const masterVolume = useMemo(
+      () => clampVolumePercent(volumes[MASTER_VOLUME_KEY] ?? 100),
+      [volumes]
+    );
+
     const setVolume = useCallback((key: TVolumeKey, volume: number) => {
+      const clampedVolume = clampVolumePercent(volume);
+
       setVolumes((prev) => {
-        const next = { ...prev, [key]: volume };
+        const next = { ...prev, [key]: clampedVolume };
         saveVolumesToStorage(next);
         return next;
       });
 
-      if (volume > 0) {
-        previousVolumesRef.current[key] = volume;
+      if (clampedVolume > 0) {
+        previousVolumesRef.current[key] = clampedVolume;
       }
     }, []);
+
+    const setMasterVolume = useCallback(
+      (volume: number) => {
+        setVolume(MASTER_VOLUME_KEY, volume);
+      },
+      [setVolume]
+    );
 
     const toggleMute = useCallback(
       (key: TVolumeKey) => {
@@ -111,7 +131,7 @@ const VolumeControlProvider = memo(
           );
           const isMuted = currentVolume === 0;
           const newVolume = isMuted
-            ? (previousVolumesRef.current[key] ?? 100)
+            ? clampVolumePercent(previousVolumesRef.current[key] ?? 100)
             : 0;
 
           if (!isMuted) {
@@ -125,6 +145,10 @@ const VolumeControlProvider = memo(
       },
       [ownedKeys, muteStreamAudioByDefault]
     );
+
+    const toggleMasterMute = useCallback(() => {
+      toggleMute(MASTER_VOLUME_KEY);
+    }, [toggleMute]);
 
     const getUserVolumeKey = useCallback((userId: number): TVolumeKey => {
       return `user-${userId}`;
@@ -141,18 +165,35 @@ const VolumeControlProvider = memo(
       []
     );
 
+    const value = useMemo<TVolumeControlContext>(
+      () => ({
+        volumes,
+        masterVolume,
+        getVolume,
+        setVolume,
+        setMasterVolume,
+        toggleMute,
+        toggleMasterMute,
+        getUserVolumeKey,
+        getUserScreenVolumeKey,
+        getExternalVolumeKey
+      }),
+      [
+        volumes,
+        masterVolume,
+        getVolume,
+        setVolume,
+        setMasterVolume,
+        toggleMute,
+        toggleMasterMute,
+        getUserVolumeKey,
+        getUserScreenVolumeKey,
+        getExternalVolumeKey
+      ]
+    );
+
     return (
-      <VolumeControlContext.Provider
-        value={{
-          volumes,
-          getVolume,
-          setVolume,
-          toggleMute,
-          getUserVolumeKey,
-          getUserScreenVolumeKey,
-          getExternalVolumeKey
-        }}
-      >
+      <VolumeControlContext.Provider value={value}>
         {children}
       </VolumeControlContext.Provider>
     );

@@ -449,6 +449,25 @@ const getOwnedExternalVolumeKeys = (
   return keys;
 };
 
+const MAX_VOLUME_PERCENT = 200;
+const MASTER_VOLUME_KEY = '__master__';
+
+const clampVolumePercent = (volume: number): number => {
+  if (!Number.isFinite(volume)) return 0;
+
+  return Math.max(0, Math.min(MAX_VOLUME_PERCENT, volume));
+};
+
+const computeEffectiveGain = (
+  streamVolumePct: number,
+  masterVolumePct: number
+): number => {
+  const clampedStream = clampVolumePercent(streamVolumePct);
+  const clampedMaster = clampVolumePercent(masterVolumePct);
+
+  return (clampedStream / 100) * (clampedMaster / 100);
+};
+
 const resolveVolume = (
   volumes: Record<string, number>,
   key: string,
@@ -473,6 +492,8 @@ const resolveVolume = (
 
 export {
   applyScreenShareDegradationPreference,
+  clampVolumePercent,
+  computeEffectiveGain,
   getExternalVolumeKey,
   getInitialStreamPaused,
   getOwnedExternalVolumeKeys,
@@ -494,6 +515,8 @@ export {
   isPausableStreamKind,
   isVisibilityPausedKind,
   loadStreamQualitiesFromStorage,
+  MASTER_VOLUME_KEY,
+  MAX_VOLUME_PERCENT,
   normalizeStreamQuality,
   parseStreamQualityDropdownValue,
   resolveVolume,

@@ -1,10 +1,129 @@
 import { useDevices } from '@/components/devices-provider/hooks/use-devices';
+import { computeEffectiveGain } from '@/components/voice-provider/helpers';
 import { useVolumeControl } from '@/components/voice-provider/volume-control-context';
 import { useIsOwnUser } from '@/features/server/users/hooks';
 import { useVoice } from '@/features/server/voice/hooks';
 import { applyAudioOutputDevice } from '@/helpers/audio-output';
 import { StreamKind } from '@sharkord/shared';
-import { useEffect, useMemo } from 'react';
+import type { RefObject } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+
+let sharedAudioContext: AudioContext | null = null;
+
+const getSharedAudioContext = (): AudioContext | null => {
+  if (typeof window === 'undefined') return null;
+
+  if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
+    return sharedAudioContext;
+  }
+
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+
+  if (!AudioCtx) return null;
+
+  try {
+    sharedAudioContext = new AudioCtx();
+    return sharedAudioContext;
+  } catch {
+    return null;
+  }
+};
+
+const useAudioElementRouting = (
+  audioRef: RefObject<HTMLAudioElement | null>,
+  stream: MediaStream | undefined,
+  effectiveGain: number,
+  soundMuted: boolean,
+  playbackId: string | undefined
+) => {
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const latestGainRef = useRef(effectiveGain);
+  latestGainRef.current = effectiveGain;
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+
+    if (!stream || !audioEl) return;
+
+    const audioCtx = getSharedAudioContext();
+
+    if (!audioCtx) {
+      gainNodeRef.current = null;
+
+      if (audioEl.srcObject !== stream) {
+        audioEl.srcObject = stream;
+      }
+
+      audioEl.volume = Math.min(1, latestGainRef.current);
+
+      return;
+    }
+
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    const source = audioCtx.createMediaStreamSource(stream);
+    const gainNode = audioCtx.createGain();
+    const compressor = audioCtx.createDynamicsCompressor();
+    const destination = audioCtx.createMediaStreamDestination();
+
+    gainNode.gain.value = latestGainRef.current;
+    compressor.threshold.value = -3;
+    compressor.knee.value = 6;
+    compressor.ratio.value = 12;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.1;
+
+    source.connect(gainNode);
+    gainNode.connect(compressor);
+    compressor.connect(destination);
+
+    gainNodeRef.current = gainNode;
+
+    if (audioEl.srcObject !== destination.stream) {
+      audioEl.srcObject = destination.stream;
+    }
+
+    audioEl.volume = 1;
+
+    return () => {
+      gainNodeRef.current = null;
+      source.disconnect();
+      gainNode.disconnect();
+      compressor.disconnect();
+      destination.disconnect();
+    };
+  }, [stream, audioRef]);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+
+    if (!stream || !audioEl) return;
+
+    if (gainNodeRef.current) {
+      gainNodeRef.current.gain.value = effectiveGain;
+      audioEl.volume = 1;
+    } else {
+      audioEl.volume = Math.min(1, effectiveGain);
+    }
+  }, [effectiveGain, stream, audioRef]);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+
+    if (!audioEl) return;
+
+    audioEl.muted = soundMuted;
+
+    if (stream) {
+      applyAudioOutputDevice(audioEl, playbackId);
+    }
+  }, [soundMuted, playbackId, stream, audioRef]);
+};
 
 const useVoiceRefs = (
   remoteId: number,
@@ -22,6 +141,7 @@ const useVoiceRefs = (
   // an external stream has no owner, and its id is not from the user id space
   const isOwnUser = useIsOwnUser(isExternalStream ? null : remoteId);
   const {
+    masterVolume,
     getVolume,
     getUserVolumeKey,
     getUserScreenVolumeKey,
@@ -84,49 +204,42 @@ const useVoiceRefs = (
 
   const externalVolume = externalVolumeKey ? getVolume(externalVolumeKey) : 100;
 
+  const userGain = useMemo(
+    () => computeEffectiveGain(userVolume, masterVolume),
+    [userVolume, masterVolume]
+  );
+
+  const userScreenGain = useMemo(
+    () => computeEffectiveGain(userScreenVolume, masterVolume),
+    [userScreenVolume, masterVolume]
+  );
+
+  const externalGain = useMemo(
+    () => computeEffectiveGain(externalVolume, masterVolume),
+    [externalVolume, masterVolume]
+  );
+
   useEffect(() => {
     if (!videoStream || !videoRef.current) return;
 
     videoRef.current.srcObject = videoStream;
   }, [videoStream, videoRef]);
 
-  useEffect(() => {
-    if (!audioStream || !audioRef.current) return;
-
-    if (audioRef.current.srcObject !== audioStream) {
-      audioRef.current.srcObject = audioStream;
-    }
-
-    audioRef.current.volume = userVolume / 100;
-    audioRef.current.muted = ownVoiceState.soundMuted;
-
-    applyAudioOutputDevice(audioRef.current, devices.playbackId);
-  }, [
-    audioStream,
+  useAudioElementRouting(
     audioRef,
-    userVolume,
-    devices.playbackId,
-    ownVoiceState.soundMuted
-  ]);
+    audioStream,
+    userGain,
+    ownVoiceState.soundMuted,
+    devices.playbackId
+  );
 
-  useEffect(() => {
-    if (!screenShareAudioStream || !screenShareAudioRef.current) return;
-
-    if (screenShareAudioRef.current.srcObject !== screenShareAudioStream) {
-      screenShareAudioRef.current.srcObject = screenShareAudioStream;
-    }
-
-    screenShareAudioRef.current.volume = userScreenVolume / 100;
-    screenShareAudioRef.current.muted = ownVoiceState.soundMuted;
-
-    applyAudioOutputDevice(screenShareAudioRef.current, devices.playbackId);
-  }, [
-    screenShareAudioStream,
+  useAudioElementRouting(
     screenShareAudioRef,
-    userScreenVolume,
-    devices.playbackId,
-    ownVoiceState.soundMuted
-  ]);
+    screenShareAudioStream,
+    userScreenGain,
+    ownVoiceState.soundMuted,
+    devices.playbackId
+  );
 
   useEffect(() => {
     if (!screenShareStream || !screenShareRef.current) return;
@@ -136,24 +249,13 @@ const useVoiceRefs = (
     }
   }, [screenShareStream, screenShareRef]);
 
-  useEffect(() => {
-    if (!externalAudioStream || !externalAudioRef.current) return;
-
-    if (externalAudioRef.current.srcObject !== externalAudioStream) {
-      externalAudioRef.current.srcObject = externalAudioStream;
-    }
-
-    externalAudioRef.current.volume = externalVolume / 100;
-    externalAudioRef.current.muted = ownVoiceState.soundMuted;
-
-    applyAudioOutputDevice(externalAudioRef.current, devices.playbackId);
-  }, [
-    externalAudioStream,
+  useAudioElementRouting(
     externalAudioRef,
-    externalVolume,
-    devices.playbackId,
-    ownVoiceState.soundMuted
-  ]);
+    externalAudioStream,
+    externalGain,
+    ownVoiceState.soundMuted,
+    devices.playbackId
+  );
 
   useEffect(() => {
     if (!externalVideoStream || !externalVideoRef.current) return;
@@ -162,28 +264,6 @@ const useVoiceRefs = (
       externalVideoRef.current.srcObject = externalVideoStream;
     }
   }, [externalVideoStream, externalVideoRef]);
-
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.muted = ownVoiceState.soundMuted;
-    }
-
-    if (screenShareAudioRef.current) {
-      screenShareAudioRef.current.muted = ownVoiceState.soundMuted;
-    }
-
-    if (externalAudioRef.current) {
-      externalAudioRef.current.muted = ownVoiceState.soundMuted;
-    }
-  }, [
-    ownVoiceState.soundMuted,
-    audioRef,
-    screenShareAudioRef,
-    externalAudioRef,
-    audioStream,
-    screenShareAudioStream,
-    externalAudioStream
-  ]);
 
   return {
     videoRef,

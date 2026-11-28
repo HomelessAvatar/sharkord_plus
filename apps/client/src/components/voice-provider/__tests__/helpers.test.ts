@@ -8,6 +8,7 @@ import type {
 } from 'mediasoup-client/types';
 import {
   applyScreenShareDegradationPreference,
+  computeEffectiveGain,
   getOwnedExternalVolumeKeys,
   getPreferredScreenCodec,
   getPreferredVideoCodec,
@@ -18,6 +19,8 @@ import {
   getSimulcastCodec,
   getUserScreenVolumeKey,
   isOwnProducerEvent,
+  MASTER_VOLUME_KEY,
+  MAX_VOLUME_PERCENT,
   resolveVolume
 } from '../helpers';
 
@@ -463,5 +466,28 @@ describe('applyScreenShareDegradationPreference', () => {
     await expect(
       applyScreenShareDegradationPreference(rtpSender)
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('computeEffectiveGain', () => {
+  test('should expose volume constants', () => {
+    expect(MAX_VOLUME_PERCENT).toBe(200);
+    expect(MASTER_VOLUME_KEY).toBe('__master__');
+  });
+
+  test('should compute gain from stream and master percentages', () => {
+    expect(computeEffectiveGain(100, 100)).toBe(1);
+    expect(computeEffectiveGain(200, 100)).toBe(2);
+    expect(computeEffectiveGain(150, 50)).toBe(0.75);
+    expect(computeEffectiveGain(0, 200)).toBe(0);
+    expect(computeEffectiveGain(200, 200)).toBe(4);
+  });
+
+  test('should clamp negative values to 0 and values above 200 to 200', () => {
+    expect(computeEffectiveGain(-50, 100)).toBe(0);
+    expect(computeEffectiveGain(100, -10)).toBe(0);
+    expect(computeEffectiveGain(300, 100)).toBe(2);
+    expect(computeEffectiveGain(100, 300)).toBe(2);
+    expect(computeEffectiveGain(300, 300)).toBe(4);
   });
 });

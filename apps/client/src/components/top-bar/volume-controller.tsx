@@ -1,4 +1,5 @@
 import { UserAvatar } from '@/components/user-avatar';
+import { MAX_VOLUME_PERCENT } from '@/components/voice-provider/helpers';
 import {
   useVolumeControl,
   type TVolumeKey
@@ -15,7 +16,7 @@ import {
   Tooltip
 } from '@sharkord/ui';
 import { Headphones, Monitor, Volume2, VolumeX } from 'lucide-react';
-import { memo, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type AudioStreamControlProps = {
@@ -49,6 +50,17 @@ const AudioStreamControl = memo(
     const volume = getVolume(volumeKey);
     const isMuted = volume === 0;
 
+    const handleToggleMute = useCallback(() => {
+      toggleMute(volumeKey);
+    }, [toggleMute, volumeKey]);
+
+    const handleVolumeChange = useCallback(
+      (values: number[]) => {
+        setVolume(volumeKey, values[0] ?? 0);
+      },
+      [setVolume, volumeKey]
+    );
+
     return (
       <div className="flex items-center gap-3 py-2">
         <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -69,7 +81,7 @@ const AudioStreamControl = memo(
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => toggleMute(volumeKey)}
+            onClick={handleToggleMute}
             className="h-6 w-6 p-0"
           >
             {isMuted ? (
@@ -82,15 +94,15 @@ const AudioStreamControl = memo(
           <div className="w-24">
             <Slider
               value={[volume]}
-              onValueChange={(values) => setVolume(volumeKey, values[0] || 0)}
+              onValueChange={handleVolumeChange}
               min={0}
-              max={100}
+              max={MAX_VOLUME_PERCENT}
               step={1}
               className="cursor-pointer"
             />
           </div>
 
-          <span className="text-xs text-muted-foreground w-8 text-right">
+          <span className="text-xs text-muted-foreground w-10 text-right">
             {volume}%
           </span>
         </div>
@@ -103,9 +115,24 @@ const VolumeController = memo(({ channelId }: VolumeControllerProps) => {
   const { t } = useTranslation('topbar');
   const voiceUsers = useVoiceUsersByChannelId(channelId);
   const externalAudioStreams = useVoiceChannelAudioExternalStreams(channelId);
-  const { getUserVolumeKey, getUserScreenVolumeKey, getExternalVolumeKey } =
-    useVolumeControl();
+  const {
+    masterVolume,
+    setMasterVolume,
+    toggleMasterMute,
+    getUserVolumeKey,
+    getUserScreenVolumeKey,
+    getExternalVolumeKey
+  } = useVolumeControl();
   const ownUserId = useOwnUserId();
+  const isMasterMuted = masterVolume === 0;
+
+  const handleMasterVolumeChange = useCallback(
+    (values: number[]) => {
+      setMasterVolume(values[0] ?? 0);
+    },
+    [setMasterVolume]
+  );
+
   const audioStreams = useMemo(() => {
     const streams: AudioStream[] = [];
 
@@ -168,6 +195,44 @@ const VolumeController = memo(({ channelId }: VolumeControllerProps) => {
             <span className="text-xs text-muted-foreground">
               {t('stream', { count: audioStreams.length })}
             </span>
+          </div>
+
+          <div className="flex items-center gap-3 py-2 border-b">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <span className="text-sm font-medium truncate flex-1">
+                {t('masterVolume')}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleMasterMute}
+                className="h-6 w-6 p-0"
+              >
+                {isMasterMuted ? (
+                  <VolumeX className="h-4 w-4 text-muted-foreground" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </Button>
+
+              <div className="w-24">
+                <Slider
+                  value={[masterVolume]}
+                  onValueChange={handleMasterVolumeChange}
+                  min={0}
+                  max={MAX_VOLUME_PERCENT}
+                  step={1}
+                  className="cursor-pointer"
+                />
+              </div>
+
+              <span className="text-xs text-muted-foreground w-10 text-right">
+                {masterVolume}%
+              </span>
+            </div>
           </div>
 
           <div className="space-y-1 max-h-96 overflow-y-auto">
