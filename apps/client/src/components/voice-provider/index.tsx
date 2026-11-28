@@ -1287,7 +1287,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
               );
           }
 
-          void applyScreenShareDegradationPreference(
+          await applyScreenShareDegradationPreference(
             localScreenShareProducer.current?.rtpSender ?? undefined
           );
 

@@ -139,6 +139,8 @@ export type TDesktopBridge = {
 // pending for version 2:
 // - remove 'needs-modifier' from DESKTOP_HOTKEY_ERROR_REASONS and its client translation,
 //   the desktop app no longer sends it but version 1 apps still do
+// - consolidate setVoiceActive and setVoiceState into a single voice state method
+//   (setVoiceActive is kept alongside setVoiceState for version 1 compatibility and mobile foreground service)
 export const DESKTOP_BRIDGE_VERSION = 1;
 
 // this should NEVER change, it is how every client and desktop app of any version find

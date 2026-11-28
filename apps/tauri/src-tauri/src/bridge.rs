@@ -143,9 +143,15 @@ pub fn set_connection_state(app: tauri::AppHandle, state: String) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn set_voice_active(app: tauri::AppHandle, active: bool) -> Result<(), String> {
-    tray::set_tray_voice_active(&app, active);
-    let _ = crate::mobile_voice::set_mobile_voice_active(app.clone(), active);
+pub fn set_voice_active(
+    app: tauri::AppHandle,
+    bridge: tauri::State<'_, BridgeState>,
+    active: bool,
+) -> Result<(), String> {
+    if bridge.dynamic_tray_icon.load(Ordering::SeqCst) {
+        tray::set_tray_voice_active(&app, active);
+    }
+    let _ = crate::mobile_voice::set_mobile_voice_active(app, active);
     Ok(())
 }
 
@@ -161,8 +167,6 @@ pub fn set_voice_state(
         tray::TrayVoiceState::Idle
     };
     tray::set_tray_voice_state(&app, voice_state);
-    let active = voice_state != tray::TrayVoiceState::Idle;
-    let _ = crate::mobile_voice::set_mobile_voice_active(app, active);
     Ok(())
 }
 

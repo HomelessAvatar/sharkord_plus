@@ -2883,5 +2883,13 @@ describe('messages router', () => {
 
       expect(pinned?.pinned).toBe(true);
     });
+
+    test('should reject user with neither PIN_MESSAGES nor PIN_DM_MESSAGES before existence check', async () => {
+      const { caller } = await initTest(2);
+
+      await expect(
+        caller.messages.togglePin({ messageId: 999999 })
+      ).rejects.toThrow('Insufficient permissions');
+    });
   });
 });
