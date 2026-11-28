@@ -164,5 +164,8 @@
   "formatItalic": "İtalik",
   "formatCode": "Kod",
   "formatCodeBlock": "Kod bloğu",
-  "playVideo": "Videoyu oynat"
+  "playVideo": "Videoyu oynat",
+  "addAttachment": "Ek ekle",
+  "removeAttachment": "Eki kaldır",
+  "cancelEdit": "İptal"
 }

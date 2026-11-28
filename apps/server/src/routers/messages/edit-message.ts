@@ -1,16 +1,21 @@
 import {
+  FileSaveType,
   getPlainTextFromHtml,
   isEmptyMessage,
   MESSAGE_MAX_LENGTH,
   MessageSaveType,
-  RateLimiter
+  Permission,
+  RateLimiter,
+  STORAGE_MAX_FILES_PER_MESSAGE
 } from '@sharkord/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db';
 import { publishMessage } from '../../db/publishers';
+import { assertDmChannel } from '../../db/queries/dms';
 import { getSettings } from '../../db/queries/server';
-import { messages } from '../../db/schema';
+import { messageFiles, messages } from '../../db/schema';
+import { fileManager } from '../../helpers/file-manager';
 import {
   assertCanModifyMessage,
   loadMessageForWrite
@@ -28,7 +33,9 @@ const editMessageRoute = protectedProcedure
   .input(
     z.object({
       messageId: z.number(),
-      content: z.string().max(MESSAGE_MAX_LENGTH)
+      content: z.string().max(MESSAGE_MAX_LENGTH),
+      removeFileIds: z.array(z.number()).optional(),
+      files: z.array(z.string()).max(STORAGE_MAX_FILES_PER_MESSAGE).optional()
     })
   )
   .mutation(async ({ input, ctx }) => {
@@ -41,22 +48,62 @@ const editMessageRoute = protectedProcedure
 
     await assertCanModifyMessage(ctx, message, 'edit this message');
 
-    invariant(!isEmptyMessage(input.content), {
+    const [existingFiles, settings, isDmChannel] = await Promise.all([
+      db
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, input.messageId)),
+      getSettings(),
+      assertDmChannel(message.channelId, ctx.userId)
+    ]);
+
+    const existingFileIds = new Set(existingFiles.map((file) => file.fileId));
+    const removeFileIds = [...new Set(input.removeFileIds ?? [])];
+    const validRemoveFileIds = removeFileIds.filter((fileId) =>
+      existingFileIds.has(fileId)
+    );
+    const remainingExistingCount =
+      existingFiles.length - validRemoveFileIds.length;
+    const newFiles = input.files ?? [];
+    const remainingCount = remainingExistingCount + newFiles.length;
+
+    if (newFiles.length > 0) {
+      await ctx.needsPermission(Permission.UPLOAD_FILES);
+
+      invariant(settings.storageUploadEnabled, {
+        code: 'FORBIDDEN',
+        message: 'File uploads are disabled on this server'
+      });
+
+      if (isDmChannel) {
+        invariant(settings.storageFileSharingInDirectMessages, {
+          code: 'FORBIDDEN',
+          message: 'File sharing in direct messages is disabled on this server'
+        });
+      }
+
+      invariant(
+        remainingCount <= Math.max(0, settings.storageMaxFilesPerMessage),
+        {
+          code: 'BAD_REQUEST',
+          message: `You can attach at most ${settings.storageMaxFilesPerMessage} file(s) per message.`
+        }
+      );
+    }
+
+    invariant(!isEmptyMessage(input.content) || remainingCount > 0, {
       code: 'BAD_REQUEST',
       message: 'Message cannot be empty.'
     });
 
     let sanitizedContent = sanitizeMessageHtml(input.content);
 
-    invariant(!isEmptyMessage(sanitizedContent), {
+    invariant(!isEmptyMessage(sanitizedContent) || remainingCount > 0, {
       code: 'BAD_REQUEST',
-      message:
-        'Your message only contained unsupported or removed content, so there was nothing to send.'
+      message: 'Message cannot be empty.'
     });
 
-    const { enablePlugins } = await getSettings();
-
-    if (enablePlugins) {
+    if (settings.enablePlugins) {
       sanitizedContent = await runBeforeMessageSaveHooks({
         content: sanitizedContent,
         channelId: message.channelId,
@@ -66,17 +113,54 @@ const editMessageRoute = protectedProcedure
       });
     }
 
+    const savedFileIds: number[] = [];
+
+    for (const tempFileId of newFiles) {
+      const newFile = await fileManager.saveFile(
+        tempFileId,
+        ctx.userId,
+        FileSaveType.MESSAGE
+      );
+
+      savedFileIds.push(newFile.id);
+    }
+
     const editedAt = Date.now();
 
-    await db
-      .update(messages)
-      .set({
-        content: sanitizedContent,
-        updatedAt: editedAt,
-        editedAt,
-        editedBy: ctx.user.id
-      })
-      .where(eq(messages.id, input.messageId));
+    db.transaction((tx) => {
+      tx.update(messages)
+        .set({
+          content: sanitizedContent,
+          updatedAt: editedAt,
+          editedAt,
+          editedBy: ctx.user.id
+        })
+        .where(eq(messages.id, input.messageId))
+        .run();
+
+      if (validRemoveFileIds.length > 0) {
+        tx.delete(messageFiles)
+          .where(
+            and(
+              eq(messageFiles.messageId, input.messageId),
+              inArray(messageFiles.fileId, validRemoveFileIds)
+            )
+          )
+          .run();
+      }
+
+      if (savedFileIds.length > 0) {
+        tx.insert(messageFiles)
+          .values(
+            savedFileIds.map((fileId) => ({
+              messageId: input.messageId,
+              fileId,
+              createdAt: editedAt
+            }))
+          )
+          .run();
+      }
+    });
 
     if (message.parentMessageId) {
       await followThreadOnEdit({

@@ -164,5 +164,8 @@
   "formatCodeBlock": "Bloque de código",
   "playVideo": "Reproducir vídeo",
   "tapToReturn": "Toca para volver",
-  "activeVoice": "Voz conectada"
+  "activeVoice": "Voz conectada",
+  "addAttachment": "Añadir archivo adjunto",
+  "removeAttachment": "Eliminar archivo adjunto",
+  "cancelEdit": "Cancelar"
 }

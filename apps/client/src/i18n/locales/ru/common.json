@@ -164,5 +164,8 @@
   "formatCodeBlock": "Блок кода",
   "playVideo": "Воспроизвести видео",
   "tapToReturn": "Нажмите, чтобы вернуться",
-  "activeVoice": "Голос подключен"
+  "activeVoice": "Голос подключен",
+  "addAttachment": "Добавить вложение",
+  "removeAttachment": "Удалить вложение",
+  "cancelEdit": "Отмена"
 }

@@ -2892,4 +2892,237 @@ describe('messages router', () => {
       ).rejects.toThrow('Insufficient permissions');
     });
   });
+
+  describe('messages.edit with attachments', () => {
+    test('should remove an existing attachment via removeFileIds and return updated files', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const upload1 = (await (
+        await uploadFile(
+          new File(['file one'], 'one.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+      const upload2 = (await (
+        await uploadFile(
+          new File(['file two'], 'two.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const messageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Message with two files',
+        files: [upload1.id, upload2.id]
+      });
+
+      const before = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, messageId));
+
+      expect(before).toHaveLength(2);
+      const fileToRemoveId = before[0]!.fileId;
+      const fileToKeepId = before[1]!.fileId;
+
+      await caller.messages.edit({
+        messageId,
+        content: 'Message with one file',
+        removeFileIds: [fileToRemoveId]
+      });
+
+      const after = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, messageId));
+
+      expect(after.map((r) => r.fileId)).toEqual([fileToKeepId]);
+
+      const { messages: page } = await caller.messages.get({
+        channelId: 1,
+        cursor: null,
+        limit: 50
+      });
+      const edited = page.find((m) => m.id === messageId);
+
+      expect(edited?.content).toBe('Message with one file');
+      expect(edited?.files.map((f) => f.id)).toEqual([fileToKeepId]);
+    });
+
+    test('should not remove attachments belonging to a different message', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const uploadOther = (await (
+        await uploadFile(
+          new File(['other file'], 'other.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const otherMessageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Other message',
+        files: [uploadOther.id]
+      });
+
+      const targetMessageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Target message'
+      });
+
+      const otherFiles = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, otherMessageId));
+
+      expect(otherFiles).toHaveLength(1);
+      const otherFileId = otherFiles[0]!.fileId;
+
+      await caller.messages.edit({
+        messageId: targetMessageId,
+        content: 'Target message edited',
+        removeFileIds: [otherFileId]
+      });
+
+      const otherFilesAfter = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, otherMessageId));
+
+      expect(otherFilesAfter).toHaveLength(1);
+      expect(otherFilesAfter[0]!.fileId).toBe(otherFileId);
+    });
+
+    test('should add new temp files via files and enforce upload & max-files gates', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const upload1 = (await (
+        await uploadFile(
+          new File(['first'], 'first.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const messageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Initial message',
+        files: [upload1.id]
+      });
+
+      const upload2 = (await (
+        await uploadFile(
+          new File(['second'], 'second.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const upload3 = (await (
+        await uploadFile(
+          new File(['third'], 'third.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      // Enforce storageMaxFilesPerMessage against (remainingExisting + newFiles)
+      await tdb
+        .update(settings)
+        .set({ storageMaxFilesPerMessage: 2 })
+        .execute();
+
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: 'Too many files',
+          files: [upload2.id, upload3.id]
+        })
+      ).rejects.toThrow('You can attach at most 2 file(s) per message.');
+
+      // Removing the existing file frees a slot, so 2 new files fit within limit 2
+      const existing = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, messageId));
+
+      await caller.messages.edit({
+        messageId,
+        content: 'Replaced files',
+        removeFileIds: [existing[0]!.fileId],
+        files: [upload2.id, upload3.id]
+      });
+
+      const afterReplace = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, messageId));
+
+      expect(afterReplace).toHaveLength(2);
+
+      // Enforce storageUploadEnabled gate when adding files
+      const upload4 = (await (
+        await uploadFile(
+          new File(['fourth'], 'fourth.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      await tdb
+        .update(settings)
+        .set({ storageUploadEnabled: false, storageMaxFilesPerMessage: 10 })
+        .execute();
+
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: 'Uploads disabled',
+          files: [upload4.id]
+        })
+      ).rejects.toThrow('File uploads are disabled on this server');
+    });
+
+    test('should allow empty content only when at least one attachment remains', async () => {
+      const { caller, mockedToken } = await initTest(1);
+
+      const upload1 = (await (
+        await uploadFile(
+          new File(['keep me'], 'keep.txt', { type: 'text/plain' }),
+          mockedToken
+        )
+      ).json()) as { id: string };
+
+      const messageId = await sendMessage(caller, {
+        channelId: 1,
+        content: 'Has text and file',
+        files: [upload1.id]
+      });
+
+      // Empty content with 1 attachment remaining -> succeeds
+      await caller.messages.edit({
+        messageId,
+        content: '<p></p>'
+      });
+
+      const { messages: page } = await caller.messages.get({
+        channelId: 1,
+        cursor: null,
+        limit: 50
+      });
+      const edited = page.find((m) => m.id === messageId);
+
+      expect(edited?.files).toHaveLength(1);
+
+      const existing = await tdb
+        .select({ fileId: messageFiles.fileId })
+        .from(messageFiles)
+        .where(eq(messageFiles.messageId, messageId));
+
+      // Removing the last attachment while content is empty -> BAD_REQUEST
+      await expect(
+        caller.messages.edit({
+          messageId,
+          content: '',
+          removeFileIds: [existing[0]!.fileId]
+        })
+      ).rejects.toThrow('Message cannot be empty.');
+    });
+  });
 });

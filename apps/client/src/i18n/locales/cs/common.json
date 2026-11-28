@@ -164,5 +164,8 @@
   "formatCodeBlock": "Blok kódu",
   "playVideo": "Přehrát video",
   "tapToReturn": "Klepnutím se vrátíte",
-  "activeVoice": "Hlas připojen"
+  "activeVoice": "Hlas připojen",
+  "addAttachment": "Přidat přílohu",
+  "removeAttachment": "Odebrat přílohu",
+  "cancelEdit": "Zrušit"
 }
