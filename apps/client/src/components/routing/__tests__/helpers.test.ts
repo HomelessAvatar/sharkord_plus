@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  buildChannelSearch,
   getDocumentTitle,
   isHandlingOidcCallback,
+  parseChannelIdFromSearch,
   shouldAutoRedirectToOidc,
   type TAutoRedirectState
 } from '../helpers';
@@ -105,5 +107,50 @@ describe('getDocumentTitle', () => {
   // the name arrives with the join payload, so it is briefly missing on a live connection
   test('should fall back to the app name before the server name arrives', () => {
     expect(getDocumentTitle(true, undefined, 0)).toBe('Sharkord');
+  });
+});
+
+describe('parseChannelIdFromSearch', () => {
+  test('should parse a positive integer channelId', () => {
+    expect(parseChannelIdFromSearch('?channelId=12')).toBe(12);
+    expect(parseChannelIdFromSearch('channelId=12')).toBe(12);
+    expect(parseChannelIdFromSearch('?foo=1&channelId=42&bar=baz')).toBe(42);
+  });
+
+  test.each([
+    ['zero', '?foo=1&channelId=0'],
+    ['non-numeric', '?channelId=abc'],
+    ['negative', '?channelId=-5'],
+    ['trailing characters', '?channelId=12px'],
+    ['decimal', '?channelId=1.5'],
+    ['empty value', '?channelId='],
+    ['unsafe integer', '?channelId=9007199254740992'],
+    ['empty search', '']
+  ])('should return null for %s', (_, search) => {
+    expect(parseChannelIdFromSearch(search)).toBeNull();
+  });
+});
+
+describe('buildChannelSearch', () => {
+  test('should set channelId when search is empty', () => {
+    expect(buildChannelSearch('', 12)).toBe('?channelId=12');
+  });
+
+  test('should preserve other query params when setting or updating channelId', () => {
+    expect(buildChannelSearch('?invite=abc&foo=bar', 12)).toBe(
+      '?invite=abc&foo=bar&channelId=12'
+    );
+    expect(buildChannelSearch('?foo=1&channelId=5&bar=2', 9)).toBe(
+      '?foo=1&channelId=9&bar=2'
+    );
+  });
+
+  test('should remove channelId and preserve other params when null', () => {
+    expect(buildChannelSearch('?foo=1&channelId=5', null)).toBe('?foo=1');
+  });
+
+  test('should return empty string when channelId is null and no other params remain', () => {
+    expect(buildChannelSearch('?channelId=5', null)).toBe('');
+    expect(buildChannelSearch('', null)).toBe('');
   });
 });

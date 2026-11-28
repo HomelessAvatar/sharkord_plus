@@ -39,6 +39,37 @@ const isHandlingOidcCallback = (search: string, hash: string) => {
   return fragment.has('oidc') || params.has('oidc_error');
 };
 
+const CHANNEL_ID_PATTERN = /^\d+$/;
+
+const parseChannelIdFromSearch = (search: string): number | null => {
+  const raw = new URLSearchParams(search).get('channelId');
+
+  if (!raw || !CHANNEL_ID_PATTERN.test(raw)) {
+    return null;
+  }
+
+  const parsed = Number(raw);
+
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+const buildChannelSearch = (
+  search: string,
+  channelId: number | null
+): string => {
+  const params = new URLSearchParams(search);
+
+  if (channelId !== null && Number.isSafeInteger(channelId) && channelId > 0) {
+    params.set('channelId', String(channelId));
+  } else {
+    params.delete('channelId');
+  }
+
+  const next = params.toString();
+
+  return next ? `?${next}` : '';
+};
+
 const getDocumentTitle = (
   isConnected: boolean,
   serverName: string | undefined,
@@ -49,5 +80,11 @@ const getDocumentTitle = (
   return unreadCount > 0 ? `${serverName} (${unreadCount})` : serverName;
 };
 
-export { getDocumentTitle, isHandlingOidcCallback, shouldAutoRedirectToOidc };
+export {
+  buildChannelSearch,
+  getDocumentTitle,
+  isHandlingOidcCallback,
+  parseChannelIdFromSearch,
+  shouldAutoRedirectToOidc
+};
 export type { TAutoRedirectState };
