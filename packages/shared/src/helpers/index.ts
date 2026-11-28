@@ -11,3 +11,4 @@ export * from './prepare-message-html';
 export * from './sha256';
 export * from './strip-zalgo';
 export * from './trpc-errors';
+export * from './validate-username';

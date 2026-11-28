@@ -449,6 +449,61 @@ describe('users router', () => {
     expect(info.user.profileColor).toBe('#123456');
   });
 
+  test('should reject reserved username on profile update', async () => {
+    const { caller } = await initTest();
+
+    await expect(
+      caller.users.update({
+        name: 'Admin',
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow('This username is reserved');
+
+    await expect(
+      caller.users.update({
+        name: '@system',
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow('This username is reserved');
+  });
+
+  test('should reject username with invisible or control characters on profile update', async () => {
+    const { caller } = await initTest();
+
+    await expect(
+      caller.users.update({
+        name: 'ali\u200Bce',
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      caller.users.update({
+        name: 'alice\u0007bob',
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow();
+  });
+
+  test('should reject too-short username and store trimmed normalized username on profile update', async () => {
+    const { caller } = await initTest();
+
+    await expect(
+      caller.users.update({
+        name: 'a',
+        profileColor: '#123456'
+      })
+    ).rejects.toThrow();
+
+    await caller.users.update({
+      name: '  ğüşöçıİ  ',
+      profileColor: '#123456'
+    });
+
+    const info = await caller.users.getInfo({ userId: 1 });
+    expect(info.user.name).toBe('ğüşöçıİ');
+  });
+
   test('should update password successfully', async () => {
     const { caller } = await initTest();
 

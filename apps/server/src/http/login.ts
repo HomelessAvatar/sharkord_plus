@@ -3,6 +3,7 @@ import {
   DELETED_USER_IDENTITY_AND_NAME,
   RateLimiter,
   sha256,
+  validateUsername,
   type TBeforeLoginPayload
 } from '@sharkord/shared';
 import chalk from 'chalk';
@@ -170,15 +171,21 @@ const loginRouteHandler = async (
 
     inviteRoleId = result.invite?.roleId ?? null;
 
+    const usernameCheck = validateUsername(data.identity);
+
+    if (!usernameCheck.valid) {
+      throw new HttpValidationError('identity', usernameCheck.reason);
+    }
+
     // user doesn't exist, but registration is open OR invite was valid - create the user automatically
     const registeredUserId = await createUser({
-      identity: data.identity,
+      identity: usernameCheck.normalized,
       hashedPassword: (await Bun.password.hash(data.password)).toString(),
       inviteCode: usedInviteCode,
       inviteRoleId
     });
 
-    existingUser = await getUserByIdentity(data.identity);
+    existingUser = await getUserByIdentity(usernameCheck.normalized);
 
     if (!existingUser) {
       throw new Error('User registration failed');

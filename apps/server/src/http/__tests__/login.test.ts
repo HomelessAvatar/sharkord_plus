@@ -755,6 +755,32 @@ describe('/login', () => {
     expect(data).toHaveProperty('token');
   });
 
+  test('should reject reserved or invisible-character identity on new user registration', async () => {
+    const reservedResponse = await login('admin', 'password123');
+    expect(reservedResponse.status).toBe(400);
+    const reservedData = (await reservedResponse.json()) as {
+      errors: Record<string, string>;
+    };
+    expect(reservedData.errors).toHaveProperty(
+      'identity',
+      'This username is reserved'
+    );
+
+    const invisibleResponse = await login('new\u200Buser', 'password123');
+    expect(invisibleResponse.status).toBe(400);
+    const invisibleData = (await invisibleResponse.json()) as {
+      errors: Record<string, string>;
+    };
+    expect(invisibleData.errors).toHaveProperty('identity');
+
+    const shortResponse = await login('a', 'password123');
+    expect(shortResponse.status).toBe(400);
+    const shortData = (await shortResponse.json()) as {
+      errors: Record<string, string>;
+    };
+    expect(shortData.errors).toHaveProperty('identity');
+  });
+
   test('identity should be case-insensitive', async () => {
     const response = await login('TESTOWNER', 'password123');
 
