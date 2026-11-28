@@ -79,6 +79,7 @@ import {
   getSimulcastEncodings,
   getSimulcastQualityLayers,
   getStreamQualityStorageKey,
+  hasLiveMediaTrack,
   isVisibilityPausedKind,
   loadStreamQualitiesFromStorage,
   normalizeStreamQuality,
@@ -87,6 +88,7 @@ import {
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,
   setRecordFlag,
+  stopMediaStreamTracks,
   type TRemoteConsumerTypes,
   type TRemoteQualityLayers,
   type TStreamQualitySettings
@@ -118,6 +120,12 @@ type AudioVideoRefs = {
 type TVideoProducerAppData = {
   kind: StreamKind;
   qualityLayers?: TStreamQualityLayer[];
+};
+
+type TPendingReconnectMedia = {
+  videoStream?: MediaStream;
+  screenShareStream?: MediaStream;
+  screenShareOptions?: TScreenShareOptions;
 };
 
 type TRefsKey = number | `external:${number}`;
@@ -618,13 +626,36 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   const micLostOnEndedRef = useRef(false);
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
+  const localAudioStreamRef = useRef<MediaStream | undefined>(localAudioStream);
   const localVideoStreamRef = useRef<MediaStream | undefined>(localVideoStream);
+  const localScreenShareStreamRef = useRef<MediaStream | undefined>(
+    localScreenShareStream
+  );
+  const localScreenShareAudioStreamRef = useRef<MediaStream | undefined>(
+    localScreenShareAudioStream
+  );
+  const lastScreenShareOptionsRef = useRef<TScreenShareOptions | undefined>(
+    undefined
+  );
+  const pendingReconnectMediaRef = useRef<TPendingReconnectMedia | null>(null);
   const prevMicrophoneIdRef = useRef(devices.microphoneId);
   const prevWebcamIdRef = useRef(devices.webcamId);
 
   useEffect(() => {
+    localAudioStreamRef.current = localAudioStream;
+  }, [localAudioStream]);
+
+  useEffect(() => {
     localVideoStreamRef.current = localVideoStream;
   }, [localVideoStream]);
+
+  useEffect(() => {
+    localScreenShareStreamRef.current = localScreenShareStream;
+  }, [localScreenShareStream]);
+
+  useEffect(() => {
+    localScreenShareAudioStreamRef.current = localScreenShareAudioStream;
+  }, [localScreenShareAudioStream]);
 
   const syncTransmitMicrophoneTrackState = useCallback(() => {
     const track = transmitMicrophoneTrackRef.current;
@@ -1153,6 +1184,104 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     startMicStream
   ]);
 
+  const produceWebcamStream = useCallback(
+    async (stream: MediaStream) => {
+      const videoTrack = stream.getVideoTracks()[0];
+
+      if (!videoTrack || videoTrack.readyState !== 'live') {
+        throw new Error('Failed to obtain video track from webcam');
+      }
+
+      voiceLogger.info('webcam: video track obtained', {
+        trackId: videoTrack.id,
+        readyState: videoTrack.readyState,
+        settings: videoTrack.getSettings()
+      });
+
+      const simulcastCodec = simulcastEnabled
+        ? getSimulcastCodec(routerRtpCapabilities.current)
+        : undefined;
+
+      const webcamProducerOptions: ProducerOptions<TVideoProducerAppData> = {
+        track: videoTrack,
+        appData: {
+          kind: StreamKind.VIDEO
+        }
+      };
+      let simulcastWebcamProducerOptions = webcamProducerOptions;
+
+      if (simulcastCodec) {
+        voiceLogger.info('webcam: using vp8 for simulcast', {
+          codec: simulcastCodec.mimeType
+        });
+
+        const encodings = getSimulcastEncodings(SIMULCAST_WEBCAM_MAX_BITRATE);
+        const qualityLayers = getSimulcastQualityLayers(encodings);
+
+        simulcastWebcamProducerOptions = {
+          ...webcamProducerOptions,
+          appData: { kind: StreamKind.VIDEO, qualityLayers },
+          codec: simulcastCodec,
+          encodings
+        };
+      }
+
+      try {
+        localVideoProducer.current = await producerTransport.current?.produce(
+          simulcastWebcamProducerOptions
+        );
+      } catch (error) {
+        if (!simulcastCodec) throw error;
+
+        voiceLogger.warn(
+          'webcam: simulcast producer failed, retrying without simulcast',
+          { error: getErrorMessage(error) }
+        );
+
+        localVideoProducer.current = await producerTransport.current?.produce(
+          webcamProducerOptions
+        );
+      }
+
+      voiceLogger.info('webcam: producer created', {
+        producerId: localVideoProducer.current?.id
+      });
+
+      localVideoProducer.current?.observer.on('close', async () => {
+        voiceLogger.info('webcam: producer closed');
+
+        const trpc = getTRPCClient();
+
+        try {
+          await trpc.voice.closeProducer.mutate({
+            kind: StreamKind.VIDEO
+          });
+        } catch (error) {
+          voiceLogger.error(
+            'webcam: closing producer on the server failed',
+            error
+          );
+        }
+      });
+
+      videoTrack.onended = () => {
+        voiceLogger.warn('webcam: track ended, cleaning up');
+
+        stopMediaStreamTracks(stream);
+        localVideoProducer.current?.close();
+        localVideoProducer.current = undefined;
+
+        setLocalVideoStream(undefined);
+      };
+    },
+    [
+      setLocalVideoStream,
+      localVideoProducer,
+      producerTransport,
+      simulcastEnabled
+    ]
+  );
+
   const startWebcamStream = useCallback(async () => {
     try {
       voiceLogger.info('webcam: starting');
@@ -1183,108 +1312,17 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
 
       setLocalVideoStream(stream);
 
-      const videoTrack = stream.getVideoTracks()[0];
-
-      if (videoTrack) {
-        voiceLogger.info('webcam: video track obtained', {
-          trackId: videoTrack.id,
-          readyState: videoTrack.readyState,
-          settings: videoTrack.getSettings()
-        });
-
-        const simulcastCodec = simulcastEnabled
-          ? getSimulcastCodec(routerRtpCapabilities.current)
-          : undefined;
-
-        const webcamProducerOptions: ProducerOptions<TVideoProducerAppData> = {
-          track: videoTrack,
-          appData: {
-            kind: StreamKind.VIDEO
-          }
-        };
-        let simulcastWebcamProducerOptions = webcamProducerOptions;
-
-        if (simulcastCodec) {
-          voiceLogger.info('webcam: using vp8 for simulcast', {
-            codec: simulcastCodec.mimeType
-          });
-
-          const encodings = getSimulcastEncodings(SIMULCAST_WEBCAM_MAX_BITRATE);
-
-          const qualityLayers = getSimulcastQualityLayers(encodings);
-
-          simulcastWebcamProducerOptions = {
-            ...webcamProducerOptions,
-            appData: { kind: StreamKind.VIDEO, qualityLayers },
-            codec: simulcastCodec,
-            encodings
-          };
-        }
-
-        try {
-          localVideoProducer.current = await producerTransport.current?.produce(
-            simulcastWebcamProducerOptions
-          );
-        } catch (error) {
-          if (!simulcastCodec) throw error;
-
-          voiceLogger.warn(
-            'webcam: simulcast producer failed, retrying without simulcast',
-            { error: getErrorMessage(error) }
-          );
-
-          localVideoProducer.current = await producerTransport.current?.produce(
-            webcamProducerOptions
-          );
-        }
-
-        voiceLogger.info('webcam: producer created', {
-          producerId: localVideoProducer.current?.id
-        });
-
-        localVideoProducer.current?.observer.on('close', async () => {
-          voiceLogger.info('webcam: producer closed');
-
-          const trpc = getTRPCClient();
-
-          try {
-            await trpc.voice.closeProducer.mutate({
-              kind: StreamKind.VIDEO
-            });
-          } catch (error) {
-            voiceLogger.error(
-              'webcam: closing producer on the server failed',
-              error
-            );
-          }
-        });
-
-        videoTrack.onended = () => {
-          voiceLogger.warn('webcam: track ended, cleaning up');
-
-          localVideoStream?.getVideoTracks().forEach((track) => {
-            track.stop();
-          });
-          localVideoProducer.current?.close();
-
-          setLocalVideoStream(undefined);
-        };
-      } else {
-        throw new Error('Failed to obtain video track from webcam');
-      }
+      await produceWebcamStream(stream);
     } catch (error) {
       voiceLogger.error('webcam: start failed', error);
       throw error;
     }
   }, [
     setLocalVideoStream,
-    localVideoProducer,
-    producerTransport,
-    localVideoStream,
+    produceWebcamStream,
     devices.webcamId,
     devices.webcamFramerate,
-    devices.webcamResolution,
-    simulcastEnabled
+    devices.webcamResolution
   ]);
 
   const stopWebcamStream = useCallback(() => {
@@ -1470,10 +1508,236 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     stopClosedOwnStreamRef.current = stopClosedOwnStream;
   }, [stopClosedOwnStream]);
 
+  const produceScreenShareStream = useCallback(
+    async (stream: MediaStream, options?: TScreenShareOptions) => {
+      const screenSettings = options?.settings ?? devicesRef.current;
+      const fps = screenSettings.screenFramerate || 30;
+      const videoTrack = stream.getVideoTracks()[0];
+      const audioTrack = stream.getAudioTracks()[0];
+
+      if (!videoTrack || videoTrack.readyState !== 'live') {
+        throw new Error('No video track obtained for screen share');
+      }
+
+      voiceLogger.info('screen: video track obtained', {
+        trackId: videoTrack.id,
+        readyState: videoTrack.readyState,
+        settings: videoTrack.getSettings()
+      });
+
+      const effectiveHint =
+        fps >= 60 &&
+        screenSettings.screenContentHint === ScreenContentHint.DETAIL
+          ? ScreenContentHint.MOTION
+          : screenSettings.screenContentHint;
+      videoTrack.contentHint = effectiveHint;
+
+      let preferredCodec: RtpCodecCapability | undefined;
+
+      if (!simulcastEnabled && screenSettings.screenCodec) {
+        preferredCodec = getPreferredScreenCodec(
+          sendRtpCapabilities.current,
+          screenSettings.screenCodec
+        );
+
+        if (preferredCodec && !simulcastEnabled) {
+          voiceLogger.info('screen: using preferred codec', {
+            codec: preferredCodec.mimeType,
+            parameters: preferredCodec.parameters
+          });
+        }
+      }
+
+      const maxBitrateKbps = screenSettings.screenBitrate ?? DEFAULT_BITRATE;
+      const simulcastCodec = simulcastEnabled
+        ? getSimulcastCodec(
+            routerRtpCapabilities.current,
+            screenSettings.screenCodec
+          )
+        : undefined;
+      const screenCodec = simulcastCodec ?? preferredCodec;
+
+      if (simulcastCodec) {
+        voiceLogger.info('screen: using codec for simulcast', {
+          codec: simulcastCodec.mimeType
+        });
+      } else if (simulcastEnabled) {
+        voiceLogger.warn(
+          'screen: simulcast codec unavailable, creating without simulcast'
+        );
+      }
+
+      const screenShareProducerOptions: ProducerOptions<TVideoProducerAppData> =
+        {
+          track: videoTrack,
+          codec: screenCodec,
+          encodings: [getScreenShareSingleEncoding(maxBitrateKbps * 1000, fps)],
+          codecOptions: {
+            videoGoogleStartBitrate: getScreenShareStartBitrate(
+              maxBitrateKbps,
+              fps
+            ),
+            videoGoogleMaxBitrate: maxBitrateKbps,
+            videoGoogleMinBitrate: Math.min(100, maxBitrateKbps)
+          },
+          appData: {
+            kind: StreamKind.SCREEN
+          }
+        };
+      const fallbackScreenShareProducerOptions = {
+        ...screenShareProducerOptions,
+        codec: preferredCodec
+      };
+      let simulcastScreenShareProducerOptions = screenShareProducerOptions;
+
+      if (simulcastCodec) {
+        const encodings = getScreenShareSimulcastEncodings(
+          maxBitrateKbps * 1000,
+          fps
+        );
+        const qualityLayers = getSimulcastQualityLayers(encodings);
+
+        simulcastScreenShareProducerOptions = {
+          ...screenShareProducerOptions,
+          appData: { kind: StreamKind.SCREEN, qualityLayers },
+          encodings
+        };
+      }
+
+      try {
+        localScreenShareProducer.current =
+          await producerTransport.current?.produce(
+            simulcastScreenShareProducerOptions
+          );
+      } catch (error) {
+        if (!simulcastCodec) throw error;
+
+        voiceLogger.warn(
+          'screen: simulcast producer failed, retrying without simulcast',
+          { error: getErrorMessage(error) }
+        );
+
+        localScreenShareProducer.current =
+          await producerTransport.current?.produce(
+            fallbackScreenShareProducerOptions
+          );
+      }
+
+      await applyScreenShareDegradationPreference(
+        localScreenShareProducer.current?.rtpSender ?? undefined
+      );
+
+      voiceLogger.info('screen: producer created', {
+        producerId: localScreenShareProducer.current?.id,
+        simulcast: !!simulcastCodec
+      });
+
+      setScreenShareProducer(localScreenShareProducer.current);
+
+      localScreenShareProducer.current?.observer.on('close', async () => {
+        voiceLogger.info('screen: producer closed');
+
+        const trpc = getTRPCClient();
+
+        try {
+          await trpc.voice.closeProducer.mutate({
+            kind: StreamKind.SCREEN
+          });
+        } catch (error) {
+          voiceLogger.error(
+            'screen: closing producer on the server failed',
+            error
+          );
+        }
+      });
+
+      videoTrack.onended = () => {
+        voiceLogger.info('screen: track ended, cleaning up');
+        stopDesktopSystemAudio();
+
+        stopMediaStreamTracks(stream);
+        localScreenShareProducer.current?.close();
+        localScreenShareProducer.current = undefined;
+        localScreenShareAudioProducer.current?.close();
+        localScreenShareAudioProducer.current = undefined;
+
+        setScreenShareProducer(null);
+        setLocalScreenShare(undefined);
+        setLocalScreenShareAudio(undefined);
+      };
+
+      if (audioTrack && audioTrack.readyState === 'live') {
+        voiceLogger.info('screen audio: audio track obtained', {
+          trackId: audioTrack.id,
+          settings: audioTrack.getSettings()
+        });
+
+        localScreenShareAudioProducer.current =
+          await producerTransport.current?.produce({
+            track: audioTrack,
+            codecOptions: {
+              opusStereo: true,
+              opusFec: true,
+              opusDtx: false,
+              opusMaxPlaybackRate: 48000,
+              opusMaxAverageBitrate: 128000
+            },
+            appData: { kind: StreamKind.SCREEN_AUDIO }
+          });
+
+        voiceLogger.info('screen audio: producer created', {
+          producerId: localScreenShareAudioProducer.current?.id
+        });
+
+        setLocalScreenShareAudio(new MediaStream([audioTrack]));
+
+        localScreenShareAudioProducer.current?.observer.on(
+          'close',
+          async () => {
+            voiceLogger.info('screen audio: producer closed');
+
+            const trpc = getTRPCClient();
+
+            try {
+              await trpc.voice.closeProducer.mutate({
+                kind: StreamKind.SCREEN_AUDIO
+              });
+            } catch (error) {
+              voiceLogger.error(
+                'screen audio: closing producer on the server failed',
+                error
+              );
+            }
+          }
+        );
+
+        audioTrack.onended = () => {
+          localScreenShareAudioProducer.current?.close();
+          localScreenShareAudioProducer.current = undefined;
+          setLocalScreenShareAudio(undefined);
+        };
+      } else {
+        setLocalScreenShareAudio(undefined);
+      }
+
+      return videoTrack;
+    },
+    [
+      setLocalScreenShare,
+      setLocalScreenShareAudio,
+      localScreenShareProducer,
+      localScreenShareAudioProducer,
+      producerTransport,
+      setScreenShareProducer,
+      simulcastEnabled
+    ]
+  );
+
   const startScreenShareStream = useCallback(
     async (options?: TScreenShareOptions) => {
       try {
         voiceLogger.info('screen: starting', options);
+        lastScreenShareOptionsRef.current = options;
         const screenSettings = options?.settings ?? devices;
         const wantsSystemAudio = options?.systemAudio ?? true;
         const canRestrictOwnAudio = getRestrictOwnAudioSupport();
@@ -1530,217 +1794,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
         });
         setLocalScreenShare(stream);
 
-        const videoTrack = stream.getVideoTracks()[0];
-        const audioTrack = stream.getAudioTracks()[0];
-
-        if (videoTrack) {
-          voiceLogger.info('screen: video track obtained', {
-            trackId: videoTrack.id,
-            readyState: videoTrack.readyState,
-            settings: videoTrack.getSettings()
-          });
-
-          const effectiveHint =
-            fps >= 60 &&
-            screenSettings.screenContentHint === ScreenContentHint.DETAIL
-              ? ScreenContentHint.MOTION
-              : screenSettings.screenContentHint;
-          videoTrack.contentHint = effectiveHint;
-
-          let preferredCodec: RtpCodecCapability | undefined;
-
-          if (!simulcastEnabled && screenSettings.screenCodec) {
-            preferredCodec = getPreferredScreenCodec(
-              sendRtpCapabilities.current,
-              screenSettings.screenCodec
-            );
-
-            if (preferredCodec && !simulcastEnabled) {
-              voiceLogger.info('screen: using preferred codec', {
-                codec: preferredCodec.mimeType,
-                parameters: preferredCodec.parameters
-              });
-            }
-          }
-
-          const maxBitrateKbps =
-            screenSettings.screenBitrate ?? DEFAULT_BITRATE;
-          const simulcastCodec = simulcastEnabled
-            ? getSimulcastCodec(
-                routerRtpCapabilities.current,
-                screenSettings.screenCodec
-              )
-            : undefined;
-          const screenCodec = simulcastCodec ?? preferredCodec;
-
-          if (simulcastCodec) {
-            voiceLogger.info('screen: using codec for simulcast', {
-              codec: simulcastCodec.mimeType
-            });
-          } else if (simulcastEnabled) {
-            voiceLogger.warn(
-              'screen: simulcast codec unavailable, creating without simulcast'
-            );
-          }
-          const screenShareProducerOptions: ProducerOptions<TVideoProducerAppData> =
-            {
-              track: videoTrack,
-              codec: screenCodec,
-              encodings: [
-                getScreenShareSingleEncoding(maxBitrateKbps * 1000, fps)
-              ],
-              codecOptions: {
-                videoGoogleStartBitrate: getScreenShareStartBitrate(
-                  maxBitrateKbps,
-                  fps
-                ),
-                videoGoogleMaxBitrate: maxBitrateKbps,
-                videoGoogleMinBitrate: Math.min(100, maxBitrateKbps)
-              },
-              appData: {
-                kind: StreamKind.SCREEN
-              }
-            };
-          const fallbackScreenShareProducerOptions = {
-            ...screenShareProducerOptions,
-            codec: preferredCodec
-          };
-          let simulcastScreenShareProducerOptions = screenShareProducerOptions;
-
-          if (simulcastCodec) {
-            const encodings = getScreenShareSimulcastEncodings(
-              maxBitrateKbps * 1000,
-              fps
-            );
-            const qualityLayers = getSimulcastQualityLayers(encodings);
-
-            simulcastScreenShareProducerOptions = {
-              ...screenShareProducerOptions,
-              appData: { kind: StreamKind.SCREEN, qualityLayers },
-              encodings
-            };
-          }
-
-          try {
-            localScreenShareProducer.current =
-              await producerTransport.current?.produce(
-                simulcastScreenShareProducerOptions
-              );
-          } catch (error) {
-            if (!simulcastCodec) throw error;
-
-            voiceLogger.warn(
-              'screen: simulcast producer failed, retrying without simulcast',
-              { error: getErrorMessage(error) }
-            );
-
-            localScreenShareProducer.current =
-              await producerTransport.current?.produce(
-                fallbackScreenShareProducerOptions
-              );
-          }
-
-          await applyScreenShareDegradationPreference(
-            localScreenShareProducer.current?.rtpSender ?? undefined
-          );
-
-          voiceLogger.info('screen: producer created', {
-            producerId: localScreenShareProducer.current?.id,
-            simulcast: !!simulcastCodec
-          });
-
-          setScreenShareProducer(localScreenShareProducer.current);
-
-          localScreenShareProducer.current?.observer.on('close', async () => {
-            voiceLogger.info('screen: producer closed');
-
-            const trpc = getTRPCClient();
-
-            try {
-              await trpc.voice.closeProducer.mutate({
-                kind: StreamKind.SCREEN
-              });
-            } catch (error) {
-              voiceLogger.error(
-                'screen: closing producer on the server failed',
-                error
-              );
-            }
-          });
-
-          videoTrack.onended = () => {
-            voiceLogger.info('screen: track ended, cleaning up');
-            stopDesktopSystemAudio();
-
-            stream.getTracks().forEach((track) => {
-              track.stop();
-            });
-            localScreenShareProducer.current?.close();
-            localScreenShareProducer.current = undefined;
-            localScreenShareAudioProducer.current?.close();
-            localScreenShareAudioProducer.current = undefined;
-
-            setScreenShareProducer(null);
-            setLocalScreenShare(undefined);
-            setLocalScreenShareAudio(undefined);
-          };
-
-          if (audioTrack) {
-            voiceLogger.info('screen audio: audio track obtained', {
-              trackId: audioTrack.id,
-              settings: audioTrack.getSettings()
-            });
-
-            localScreenShareAudioProducer.current =
-              await producerTransport.current?.produce({
-                track: audioTrack,
-                codecOptions: {
-                  opusStereo: true,
-                  opusFec: true,
-                  opusDtx: false,
-                  opusMaxPlaybackRate: 48000,
-                  opusMaxAverageBitrate: 128000
-                },
-                appData: { kind: StreamKind.SCREEN_AUDIO }
-              });
-
-            voiceLogger.info('screen audio: producer created', {
-              producerId: localScreenShareAudioProducer.current?.id
-            });
-
-            setLocalScreenShareAudio(new MediaStream([audioTrack]));
-
-            localScreenShareAudioProducer.current?.observer.on(
-              'close',
-              async () => {
-                voiceLogger.info('screen audio: producer closed');
-
-                const trpc = getTRPCClient();
-
-                try {
-                  await trpc.voice.closeProducer.mutate({
-                    kind: StreamKind.SCREEN_AUDIO
-                  });
-                } catch (error) {
-                  voiceLogger.error(
-                    'screen audio: closing producer on the server failed',
-                    error
-                  );
-                }
-              }
-            );
-
-            audioTrack.onended = () => {
-              localScreenShareAudioProducer.current?.close();
-              localScreenShareAudioProducer.current = undefined;
-              setLocalScreenShareAudio(undefined);
-            };
-          }
-
-          return videoTrack;
-        } else {
-          throw new Error('No video track obtained for screen share');
-        }
+        return await produceScreenShareStream(stream, options);
       } catch (error) {
         stopDesktopSystemAudio();
 
@@ -1760,36 +1814,208 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       setLocalScreenShareAudio,
       localScreenShareProducer,
       localScreenShareAudioProducer,
-      producerTransport,
+      produceScreenShareStream,
+      devices
+    ]
+  );
+
+  const teardownSession = useCallback(
+    ({ preserveReconnectMedia }: { preserveReconnectMedia: boolean }) => {
+      voiceLogger.info(
+        preserveReconnectMedia
+          ? 'session: suspending for reconnect'
+          : 'session: cleanup'
+      );
+
+      stopMonitoring();
+      resetStats();
+      cleanupMicProcessingResources();
+
+      if (preserveReconnectMedia) {
+        stopMediaStreamTracks(localAudioStreamRef.current);
+        setLocalAudioStream(undefined);
+
+        localAudioProducer.current?.close();
+        localVideoProducer.current?.close();
+        localScreenShareProducer.current?.close();
+        localScreenShareAudioProducer.current?.close();
+
+        localAudioProducer.current = undefined;
+        localVideoProducer.current = undefined;
+        localScreenShareProducer.current = undefined;
+        localScreenShareAudioProducer.current = undefined;
+        setScreenShareProducer(null);
+
+        if (!hasLiveMediaTrack(localVideoStreamRef.current, 'video')) {
+          stopMediaStreamTracks(localVideoStreamRef.current);
+          setLocalVideoStream(undefined);
+        }
+
+        if (!hasLiveMediaTrack(localScreenShareStreamRef.current, 'video')) {
+          stopDesktopSystemAudio();
+          stopMediaStreamTracks(localScreenShareStreamRef.current);
+          stopMediaStreamTracks(localScreenShareAudioStreamRef.current);
+          setLocalScreenShare(undefined);
+          setLocalScreenShareAudio(undefined);
+        }
+      } else {
+        stopDesktopSystemAudio();
+        stopMediaStreamTracks(pendingReconnectMediaRef.current?.videoStream);
+        stopMediaStreamTracks(
+          pendingReconnectMediaRef.current?.screenShareStream
+        );
+        pendingReconnectMediaRef.current = null;
+        lastScreenShareOptionsRef.current = undefined;
+        setScreenShareProducer(null);
+        clearLocalStreams();
+      }
+
+      clearRemoteUserStreams();
+      clearExternalStreams();
+      cleanupTransports();
+      deviceRtpCapabilities.current = null;
+      sendRtpCapabilities.current = null;
+
+      setConnectionStatus(ConnectionStatus.DISCONNECTED);
+    },
+    [
+      stopMonitoring,
+      resetStats,
+      cleanupMicProcessingResources,
+      setLocalAudioStream,
+      localAudioProducer,
+      localVideoProducer,
+      localScreenShareProducer,
+      localScreenShareAudioProducer,
       setScreenShareProducer,
-      devices,
-      simulcastEnabled
+      setLocalVideoStream,
+      setLocalScreenShare,
+      setLocalScreenShareAudio,
+      clearLocalStreams,
+      clearRemoteUserStreams,
+      clearExternalStreams,
+      cleanupTransports
     ]
   );
 
   const cleanup = useCallback(() => {
-    voiceLogger.info('session: cleanup');
+    teardownSession({ preserveReconnectMedia: false });
+  }, [teardownSession]);
 
-    stopMonitoring();
-    resetStats();
-    cleanupMicProcessingResources();
-    clearLocalStreams();
-    clearRemoteUserStreams();
-    clearExternalStreams();
-    cleanupTransports();
-    deviceRtpCapabilities.current = null;
-    sendRtpCapabilities.current = null;
+  const suspendForReconnect = useCallback(() => {
+    const videoStream = hasLiveMediaTrack(localVideoStreamRef.current, 'video')
+      ? localVideoStreamRef.current
+      : undefined;
+    const screenShareStream = hasLiveMediaTrack(
+      localScreenShareStreamRef.current,
+      'video'
+    )
+      ? localScreenShareStreamRef.current
+      : undefined;
 
-    setConnectionStatus(ConnectionStatus.DISCONNECTED);
-  }, [
-    stopMonitoring,
-    resetStats,
-    cleanupMicProcessingResources,
-    clearLocalStreams,
-    clearRemoteUserStreams,
-    clearExternalStreams,
-    cleanupTransports
-  ]);
+    pendingReconnectMediaRef.current =
+      videoStream || screenShareStream
+        ? {
+            videoStream,
+            screenShareStream,
+            screenShareOptions: lastScreenShareOptionsRef.current
+          }
+        : null;
+
+    teardownSession({ preserveReconnectMedia: true });
+  }, [teardownSession]);
+
+  const resumeReconnectMedia = useCallback(
+    async (pendingMedia: TPendingReconnectMedia | null) => {
+      if (!pendingMedia) return;
+
+      const trpc = getTRPCClient();
+
+      if (pendingMedia.videoStream) {
+        if (hasLiveMediaTrack(pendingMedia.videoStream, 'video')) {
+          try {
+            voiceLogger.info('webcam: resuming after reconnect');
+            setLocalVideoStream(pendingMedia.videoStream);
+            await produceWebcamStream(pendingMedia.videoStream);
+            updateOwnVoiceState({ webcamEnabled: true });
+            await trpc.voice.updateState.mutate({ webcamEnabled: true });
+          } catch (error) {
+            voiceLogger.error('webcam: resume after reconnect failed', error);
+            stopMediaStreamTracks(pendingMedia.videoStream);
+            localVideoProducer.current?.close();
+            localVideoProducer.current = undefined;
+            setLocalVideoStream(undefined);
+            updateOwnVoiceState({ webcamEnabled: false });
+          }
+        } else {
+          stopMediaStreamTracks(pendingMedia.videoStream);
+          setLocalVideoStream(undefined);
+          updateOwnVoiceState({ webcamEnabled: false });
+        }
+      }
+
+      if (pendingMedia.screenShareStream) {
+        if (hasLiveMediaTrack(pendingMedia.screenShareStream, 'video')) {
+          try {
+            voiceLogger.info('screen: resuming after reconnect');
+            setLocalScreenShare(pendingMedia.screenShareStream);
+            const videoTrack = await produceScreenShareStream(
+              pendingMedia.screenShareStream,
+              pendingMedia.screenShareOptions
+            );
+
+            videoTrack.onended = async () => {
+              stopScreenShareStream();
+              updateOwnVoiceState({ sharingScreen: false });
+
+              try {
+                await trpc.voice.updateState.mutate({
+                  sharingScreen: false
+                });
+              } catch {
+                // ignore
+              }
+            };
+
+            updateOwnVoiceState({ sharingScreen: true });
+            await trpc.voice.updateState.mutate({ sharingScreen: true });
+          } catch (error) {
+            voiceLogger.error('screen: resume after reconnect failed', error);
+            stopDesktopSystemAudio();
+            stopMediaStreamTracks(pendingMedia.screenShareStream);
+            stopMediaStreamTracks(localScreenShareAudioStreamRef.current);
+            localScreenShareAudioProducer.current?.close();
+            localScreenShareAudioProducer.current = undefined;
+            localScreenShareProducer.current?.close();
+            localScreenShareProducer.current = undefined;
+            setScreenShareProducer(null);
+            setLocalScreenShare(undefined);
+            setLocalScreenShareAudio(undefined);
+            updateOwnVoiceState({ sharingScreen: false });
+          }
+        } else {
+          stopDesktopSystemAudio();
+          stopMediaStreamTracks(pendingMedia.screenShareStream);
+          stopMediaStreamTracks(localScreenShareAudioStreamRef.current);
+          setLocalScreenShare(undefined);
+          setLocalScreenShareAudio(undefined);
+          updateOwnVoiceState({ sharingScreen: false });
+        }
+      }
+    },
+    [
+      setLocalVideoStream,
+      produceWebcamStream,
+      localVideoProducer,
+      setLocalScreenShare,
+      produceScreenShareStream,
+      stopScreenShareStream,
+      localScreenShareAudioProducer,
+      localScreenShareProducer,
+      setScreenShareProducer,
+      setLocalScreenShareAudio
+    ]
+  );
 
   const init = useCallback(
     async (
@@ -1801,7 +2027,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
         routerCodecs: incomingRouterRtpCapabilities.codecs?.length ?? 0
       });
 
-      cleanup();
+      const pendingReconnectMedia = pendingReconnectMediaRef.current;
+
+      teardownSession({ preserveReconnectMedia: !!pendingReconnectMedia });
 
       try {
         setLoading(true);
@@ -1846,6 +2074,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
         setConnectionStatus(ConnectionStatus.CONNECTED);
         setLoading(false);
         playSound(SoundType.OWN_USER_JOINED_VOICE_CHANNEL);
+
+        pendingReconnectMediaRef.current = null;
+        await resumeReconnectMedia(pendingReconnectMedia);
       } catch (error) {
         voiceLogger.error('session: init failed', error, { channelId });
         cleanup();
@@ -1857,7 +2088,9 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       }
     },
     [
+      teardownSession,
       cleanup,
+      resumeReconnectMedia,
       createProducerTransport,
       createConsumerTransport,
       consumeExistingProducers,
@@ -1879,7 +2112,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     });
 
   useVoiceHotkeys({ toggleMic, toggleSound });
-  useVoiceSessionRecovery({ init, cleanup });
+  useVoiceSessionRecovery({ init, suspendForReconnect });
 
   const setMicMutedForBridge = useCallback(
     async (muted: boolean) => {

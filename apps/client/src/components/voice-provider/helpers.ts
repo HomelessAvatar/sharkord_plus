@@ -525,6 +525,28 @@ const replaceLocalProducerTrack = async (
   }
 };
 
+const hasLiveMediaTrack = (
+  stream: MediaStream | undefined,
+  kind?: 'audio' | 'video'
+): boolean => {
+  if (!stream) return false;
+
+  const tracks =
+    kind === 'audio'
+      ? stream.getAudioTracks()
+      : kind === 'video'
+        ? stream.getVideoTracks()
+        : stream.getTracks();
+
+  return tracks.some((track) => track.readyState === 'live');
+};
+
+const stopMediaStreamTracks = (stream: MediaStream | undefined): void => {
+  stream?.getTracks().forEach((track) => {
+    track.stop();
+  });
+};
+
 export {
   applyScreenShareDegradationPreference,
   clampVolumePercent,
@@ -547,6 +569,7 @@ export {
   getStreamQualityDropdownValue,
   getStreamQualityStorageKey,
   getUserScreenVolumeKey,
+  hasLiveMediaTrack,
   isOwnProducerEvent,
   isPausableStreamKind,
   isVisibilityPausedKind,
@@ -561,7 +584,8 @@ export {
   resolveVolume,
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,
-  setRecordFlag
+  setRecordFlag,
+  stopMediaStreamTracks
 };
 
 export type {

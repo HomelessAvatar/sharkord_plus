@@ -12,12 +12,12 @@ type TUseVoiceSessionRecoveryParams = {
     routerRtpCapabilities: RtpCapabilities,
     channelId: number
   ) => Promise<void>;
-  cleanup: () => void;
+  suspendForReconnect: () => void;
 };
 
 const useVoiceSessionRecovery = ({
   init,
-  cleanup
+  suspendForReconnect
 }: TUseVoiceSessionRecoveryParams) => {
   const { t } = useTranslation('common');
   const isConnected = useIsConnected();
@@ -51,14 +51,14 @@ const useVoiceSessionRecovery = ({
     if (!currentVoiceChannelId) return;
 
     if (wasConnected && !isConnected) {
-      cleanup();
+      suspendForReconnect();
       return;
     }
 
     if (wasConnected || !isConnected) return;
 
     rejoin(currentVoiceChannelId);
-  }, [isConnected, currentVoiceChannelId, rejoin, cleanup]);
+  }, [isConnected, currentVoiceChannelId, rejoin, suspendForReconnect]);
 };
 
 export { useVoiceSessionRecovery };

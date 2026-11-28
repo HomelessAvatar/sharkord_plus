@@ -19,13 +19,15 @@ import {
   getScreenShareVideoConstraints,
   getSimulcastCodec,
   getUserScreenVolumeKey,
+  hasLiveMediaTrack,
   isOwnProducerEvent,
   MASTER_VOLUME_KEY,
   MAX_MIC_INPUT_GAIN,
   MAX_VOLUME_PERCENT,
   percentToGain,
   replaceLocalProducerTrack,
-  resolveVolume
+  resolveVolume,
+  stopMediaStreamTracks
 } from '../helpers';
 
 describe('isOwnProducerEvent', () => {
@@ -616,5 +618,92 @@ describe('replaceLocalProducerTrack', () => {
 
     expect(result).toBe(true);
     expect(sameTrackMock.isStopped()).toBe(false);
+  });
+});
+
+describe('hasLiveMediaTrack', () => {
+  const createTrack = (
+    kind: 'audio' | 'video',
+    readyState: MediaStreamTrackState
+  ) => {
+    let stopped = false;
+
+    return {
+      track: {
+        kind,
+        readyState,
+        stop: () => {
+          stopped = true;
+        }
+      } as unknown as MediaStreamTrack,
+      isStopped: () => stopped
+    };
+  };
+
+  const createStream = (tracks: MediaStreamTrack[]) =>
+    ({
+      getTracks: () => tracks,
+      getAudioTracks: () => tracks.filter((t) => t.kind === 'audio'),
+      getVideoTracks: () => tracks.filter((t) => t.kind === 'video')
+    }) as unknown as MediaStream;
+
+  test('should return false for undefined stream or stream with no tracks', () => {
+    expect(hasLiveMediaTrack(undefined)).toBe(false);
+    expect(hasLiveMediaTrack(undefined, 'video')).toBe(false);
+    expect(hasLiveMediaTrack(createStream([]))).toBe(false);
+    expect(hasLiveMediaTrack(createStream([]), 'audio')).toBe(false);
+  });
+
+  test('should return true only when a matching track has readyState === live', () => {
+    const liveVideo = createTrack('video', 'live').track;
+    const endedVideo = createTrack('video', 'ended').track;
+    const liveAudio = createTrack('audio', 'live').track;
+    const endedAudio = createTrack('audio', 'ended').track;
+
+    expect(hasLiveMediaTrack(createStream([liveVideo]))).toBe(true);
+    expect(hasLiveMediaTrack(createStream([endedVideo]))).toBe(false);
+    expect(hasLiveMediaTrack(createStream([endedVideo, liveVideo]))).toBe(true);
+
+    expect(hasLiveMediaTrack(createStream([liveVideo]), 'video')).toBe(true);
+    expect(hasLiveMediaTrack(createStream([liveVideo]), 'audio')).toBe(false);
+    expect(
+      hasLiveMediaTrack(createStream([endedAudio, liveVideo]), 'audio')
+    ).toBe(false);
+    expect(
+      hasLiveMediaTrack(createStream([liveAudio, endedVideo]), 'audio')
+    ).toBe(true);
+    expect(
+      hasLiveMediaTrack(createStream([liveAudio, endedVideo]), 'video')
+    ).toBe(false);
+  });
+});
+
+describe('stopMediaStreamTracks', () => {
+  test('should handle undefined stream safely', () => {
+    expect(() => stopMediaStreamTracks(undefined)).not.toThrow();
+  });
+
+  test('should stop all tracks in the stream', () => {
+    let stopped1 = false;
+    let stopped2 = false;
+    const stream = {
+      getTracks: () => [
+        {
+          stop: () => {
+            stopped1 = true;
+          }
+        },
+        {
+          stop: () => {
+            stopped2 = true;
+          }
+        }
+      ]
+    } as unknown as MediaStream;
+
+    stopMediaStreamTracks(stream);
+
+    expect(stopped1).toBe(true);
+    expect(stopped2).toBe(true);
   });
 });
