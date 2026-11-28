@@ -4,6 +4,10 @@ import { ResolutionFpsControl } from '@/components/resolution-fps-control';
 import { ScreenShareSettings } from '@/components/screen-share-settings';
 import { useSettingsForm } from '@/components/server-screens/settings-shell/use-settings-form';
 import { getVoiceControlsBridge } from '@/components/voice-provider/controls-bridge';
+import {
+  DEFAULT_MIC_INPUT_GAIN,
+  MAX_MIC_INPUT_GAIN
+} from '@/components/voice-provider/helpers';
 import { useHotkeysEnabled } from '@/features/app/hooks';
 import { useCurrentVoiceChannelId } from '@/features/server/channels/hooks';
 import { usePublicServerSettings } from '@/features/server/hooks';
@@ -30,6 +34,7 @@ import {
   SelectValue,
   Separator,
   SettingsSection,
+  Slider,
   Switch
 } from '@sharkord/ui';
 import { Info } from 'lucide-react';
@@ -231,6 +236,13 @@ const Devices = memo(() => {
     (device) => device?.deviceId === DEFAULT_NAME
   );
 
+  const handleMicInputGainChange = useCallback(
+    (value: number[]) => {
+      onChange('micInputGain', value[0] ?? DEFAULT_MIC_INPUT_GAIN);
+    },
+    [onChange]
+  );
+
   useEffect(() => {
     reset(devices);
   }, [devices, reset]);
@@ -369,6 +381,26 @@ const Devices = memo(() => {
               />
             </Group>
           </div>
+
+          <Group
+            label={t('micInputGainLabel')}
+            description={t('micInputGainDesc')}
+            className="my-4"
+          >
+            <Slider
+              className="max-w-96"
+              min={0}
+              max={MAX_MIC_INPUT_GAIN}
+              step={1}
+              value={[values.micInputGain ?? DEFAULT_MIC_INPUT_GAIN]}
+              onValueChange={handleMicInputGainChange}
+              rightSlot={
+                <span className="text-sm text-muted-foreground w-12 text-right">
+                  {values.micInputGain ?? DEFAULT_MIC_INPUT_GAIN}%
+                </span>
+              }
+            />
+          </Group>
 
           {!isNoiseGateAvailable && (
             <p className="text-xs text-muted-foreground">

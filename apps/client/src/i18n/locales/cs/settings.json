@@ -109,6 +109,8 @@
   "noiseSuppressionDtlnNotes": "Experimentální a nejnáročnější možnost. Doporučujeme používat s dobrým hardware.",
   "noiseSuppressionExperimentalWarning": "RNNoise a DTLN jsou experimentální a nemusí fungovat se všemi prohlížeči, zařízeními nebo mikrofony.",
   "autoGainControlLabel": "Automatická správa hlasitosti",
+  "micInputGainLabel": "Zesílení vstupu mikrofonu",
+  "micInputGainDesc": "Upravte hlasitost mikrofonu před odesláním do hlasového kanálu.",
   "noiseGateLabel": "Hranice šumu",
   "noiseGateUnavailable": "Hranice šumu není dostupná. Audio z mikrofonu bude sdíleno bez ní.",
   "microphoneTestLabel": "Zkouška mikrofonu",

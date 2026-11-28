@@ -109,6 +109,8 @@
   "noiseSuppressionDtlnNotes": "Experimental e a opção mais pesada. Mais adequada para testar em hardware mais rápido.",
   "noiseSuppressionExperimentalWarning": "RNNoise e DTLN são experimentais e podem não funcionar totalmente em todas as configurações de navegador, dispositivo ou microfone.",
   "autoGainControlLabel": "Controle automático de ganho",
+  "micInputGainLabel": "Ganho de entrada do microfone",
+  "micInputGainDesc": "Ajuste o volume do seu microfone antes de enviá-lo para o canal de voz.",
   "noiseGateLabel": "Portão de Ruído",
   "noiseGateUnavailable": "O portão de ruído está indisponível. O áudio do microfone será enviado sem bloqueio.",
   "microphoneTestLabel": "Teste de Microfone",

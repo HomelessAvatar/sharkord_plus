@@ -109,6 +109,8 @@
   "noiseSuppressionDtlnNotes": "实验性且负载最高，更适合在性能较好的设备上测试。",
   "noiseSuppressionExperimentalWarning": "RNNoise 和 DTLN 仍属实验性功能，在不同浏览器、设备或麦克风组合上可能无法完全正常工作。",
   "autoGainControlLabel": "自动增益控制",
+  "micInputGainLabel": "麦克风输入增益",
+  "micInputGainDesc": "在发送到语音频道前调整麦克风音量。",
   "noiseGateLabel": "噪声门控",
   "noiseGateUnavailable": "噪声门控不可用，麦克风音频将不经门控直接发送。",
   "microphoneTestLabel": "麦克风测试",

@@ -1,3 +1,4 @@
+import { DEFAULT_MIC_INPUT_GAIN } from '@/components/voice-provider/helpers';
 import { MICROPHONE_GATE_DEFAULT_THRESHOLD_DB } from '@/helpers/audio-gate';
 import { voiceLogger } from '@/helpers/browser-logger';
 import { getRestrictOwnAudioSupport } from '@/helpers/get-display-media-support';
@@ -37,6 +38,7 @@ const getDefaultDeviceSettings = (): TDeviceSettings => ({
   echoCancellation: true,
   noiseSuppression: NoiseSuppression.RNNOISE,
   autoGainControl: true,
+  micInputGain: DEFAULT_MIC_INPUT_GAIN,
   noiseGateEnabled: false,
   noiseGateThresholdDb: MICROPHONE_GATE_DEFAULT_THRESHOLD_DB,
   shareSystemAudio: true,

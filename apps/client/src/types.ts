@@ -75,6 +75,7 @@ export type TDeviceSettings = {
   echoCancellation: boolean;
   noiseSuppression: NoiseSuppression;
   autoGainControl: boolean;
+  micInputGain?: number;
   noiseGateEnabled: boolean;
   noiseGateThresholdDb: number;
   shareSystemAudio: boolean;

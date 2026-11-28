@@ -451,6 +451,14 @@ const getOwnedExternalVolumeKeys = (
 
 const MAX_VOLUME_PERCENT = 200;
 const MASTER_VOLUME_KEY = '__master__';
+const DEFAULT_MIC_INPUT_GAIN = 100;
+const MAX_MIC_INPUT_GAIN = 200;
+
+const percentToGain = (pct: number): number => {
+  if (!Number.isFinite(pct)) return 1;
+
+  return Math.max(0, Math.min(MAX_MIC_INPUT_GAIN, pct)) / 100;
+};
 
 const clampVolumePercent = (volume: number): number => {
   if (!Number.isFinite(volume)) return 0;
@@ -494,6 +502,7 @@ export {
   applyScreenShareDegradationPreference,
   clampVolumePercent,
   computeEffectiveGain,
+  DEFAULT_MIC_INPUT_GAIN,
   getExternalVolumeKey,
   getInitialStreamPaused,
   getOwnedExternalVolumeKeys,
@@ -516,9 +525,11 @@ export {
   isVisibilityPausedKind,
   loadStreamQualitiesFromStorage,
   MASTER_VOLUME_KEY,
+  MAX_MIC_INPUT_GAIN,
   MAX_VOLUME_PERCENT,
   normalizeStreamQuality,
   parseStreamQualityDropdownValue,
+  percentToGain,
   resolveVolume,
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,

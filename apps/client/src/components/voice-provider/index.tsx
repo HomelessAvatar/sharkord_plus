@@ -68,6 +68,7 @@ import {
 import { FloatingPinnedCard } from './floating-pinned-card';
 import {
   applyScreenShareDegradationPreference,
+  DEFAULT_MIC_INPUT_GAIN,
   getPreferredScreenCodec,
   getRemoteConsumerTypeKey,
   getScreenShareSimulcastEncodings,
@@ -81,6 +82,7 @@ import {
   isVisibilityPausedKind,
   loadStreamQualitiesFromStorage,
   normalizeStreamQuality,
+  percentToGain,
   savePausedStreamToStorage,
   saveStreamQualitiesToStorage,
   setRecordFlag,
@@ -606,6 +608,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
   const rawMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const transmitMicrophoneTrackRef = useRef<MediaStreamTrack | null>(null);
   const microphoneNoiseGateAudioContextRef = useRef<AudioContext | null>(null);
+  const microphoneGainNodeRef = useRef<GainNode | null>(null);
   const microphoneNoiseGateWorkletNodeRef = useRef<AudioWorkletNode | null>(
     null
   );
@@ -630,6 +633,11 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     if (microphoneNoiseGateWorkletNodeRef.current) {
       microphoneNoiseGateWorkletNodeRef.current.disconnect();
       microphoneNoiseGateWorkletNodeRef.current = null;
+    }
+
+    if (microphoneGainNodeRef.current) {
+      microphoneGainNodeRef.current.disconnect();
+      microphoneGainNodeRef.current = null;
     }
 
     if (microphoneNoiseGateAudioContextRef.current) {
@@ -672,6 +680,14 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       )
     });
   }, [devices.noiseGateThresholdDb]);
+
+  useEffect(() => {
+    if (!microphoneGainNodeRef.current) return;
+
+    microphoneGainNodeRef.current.gain.value = percentToGain(
+      devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN
+    );
+  }, [devices.micInputGain]);
 
   const startMicStream = useCallback(async () => {
     try {
@@ -721,46 +737,80 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
       const rawAudioTrack = rawStream.getAudioTracks()[0];
 
       if (rawAudioTrack) {
+        const micInputGain = devices.micInputGain ?? DEFAULT_MIC_INPUT_GAIN;
+        const shouldUseGainNode = micInputGain !== DEFAULT_MIC_INPUT_GAIN;
         const shouldUseNoiseGate = !!devices.noiseGateEnabled;
         const noiseGateAvailability = getNoiseGateWorkletAvailabilitySnapshot();
+        const canUseNoiseGate =
+          shouldUseNoiseGate && noiseGateAvailability.available;
         let transmitTrack: MediaStreamTrack = rawAudioTrack;
         let transmitStream: MediaStream = rawStream;
 
-        if (shouldUseNoiseGate && noiseGateAvailability.available) {
+        if (shouldUseNoiseGate && !noiseGateAvailability.available) {
+          voiceLogger.warn(
+            'mic: noise gate unavailable, using ungated stream',
+            {
+              reason: noiseGateAvailability.reason
+            }
+          );
+        }
+
+        if (shouldUseGainNode || canUseNoiseGate) {
           let audioContext: AudioContext | null = null;
 
           try {
             audioContext = new window.AudioContext();
             const source = audioContext.createMediaStreamSource(rawStream);
-            const noiseGateNode = await createNoiseGateWorkletNode(
-              audioContext,
-              {
-                enabled: true,
-                thresholdDb: clampMicrophoneDecibels(
-                  devices.noiseGateThresholdDb ??
-                    MICROPHONE_GATE_DEFAULT_THRESHOLD_DB
-                ),
-                holdMs: MICROPHONE_GATE_CLOSE_HOLD_MS
-              }
-            );
+            const gainNode = audioContext.createGain();
+            gainNode.gain.value = percentToGain(micInputGain);
             const destination = audioContext.createMediaStreamDestination();
 
-            source.connect(noiseGateNode);
-            noiseGateNode.connect(destination);
+            source.connect(gainNode);
+
+            let noiseGateNode: AudioWorkletNode | null = null;
+
+            if (canUseNoiseGate) {
+              try {
+                noiseGateNode = await createNoiseGateWorkletNode(audioContext, {
+                  enabled: true,
+                  thresholdDb: clampMicrophoneDecibels(
+                    devices.noiseGateThresholdDb ??
+                      MICROPHONE_GATE_DEFAULT_THRESHOLD_DB
+                  ),
+                  holdMs: MICROPHONE_GATE_CLOSE_HOLD_MS
+                });
+
+                gainNode.connect(noiseGateNode);
+                noiseGateNode.connect(destination);
+              } catch (error) {
+                voiceLogger.error(
+                  'mic: noise gate worklet failed, using ungated stream',
+                  error
+                );
+                markNoiseGateWorkletUnavailable(
+                  'Failed to initialize the noise gate audio processor.'
+                );
+                gainNode.connect(destination);
+              }
+            } else {
+              gainNode.connect(destination);
+            }
 
             const processedTrack = destination.stream.getAudioTracks()[0];
 
             if (processedTrack) {
               microphoneNoiseGateAudioContextRef.current = audioContext;
+              microphoneGainNodeRef.current = gainNode;
               microphoneNoiseGateWorkletNodeRef.current = noiseGateNode;
               transmitTrack = processedTrack;
               transmitStream = destination.stream;
             } else {
-              noiseGateNode.disconnect();
+              noiseGateNode?.disconnect();
+              gainNode.disconnect();
               audioContext.close();
               audioContext = null;
               voiceLogger.warn(
-                'mic: noise gate produced no track, using ungated stream'
+                'mic: audio processing produced no track, using raw stream'
               );
             }
           } catch (error) {
@@ -769,20 +819,10 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
             }
 
             voiceLogger.error(
-              'mic: noise gate worklet failed, using ungated stream',
+              'mic: audio processing graph failed, using raw stream',
               error
             );
-            markNoiseGateWorkletUnavailable(
-              'Failed to initialize the noise gate audio processor.'
-            );
           }
-        } else if (shouldUseNoiseGate && !noiseGateAvailability.available) {
-          voiceLogger.warn(
-            'mic: noise gate unavailable, using ungated stream',
-            {
-              reason: noiseGateAvailability.reason
-            }
-          );
         }
 
         if (useNsChain) {
@@ -889,6 +929,7 @@ const VoiceProvider = memo(({ children }: TVoiceProviderProps) => {
     devices.microphoneId,
     devices.autoGainControl,
     devices.echoCancellation,
+    devices.micInputGain,
     devices.noiseSuppression,
     devices.noiseGateEnabled,
     devices.noiseGateThresholdDb

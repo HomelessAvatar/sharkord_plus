@@ -9,6 +9,7 @@ import type {
 import {
   applyScreenShareDegradationPreference,
   computeEffectiveGain,
+  DEFAULT_MIC_INPUT_GAIN,
   getOwnedExternalVolumeKeys,
   getPreferredScreenCodec,
   getPreferredVideoCodec,
@@ -20,7 +21,9 @@ import {
   getUserScreenVolumeKey,
   isOwnProducerEvent,
   MASTER_VOLUME_KEY,
+  MAX_MIC_INPUT_GAIN,
   MAX_VOLUME_PERCENT,
+  percentToGain,
   resolveVolume
 } from '../helpers';
 
@@ -489,5 +492,29 @@ describe('computeEffectiveGain', () => {
     expect(computeEffectiveGain(300, 100)).toBe(2);
     expect(computeEffectiveGain(100, 300)).toBe(2);
     expect(computeEffectiveGain(300, 300)).toBe(4);
+  });
+});
+
+describe('percentToGain', () => {
+  test('should expose mic input gain constants', () => {
+    expect(DEFAULT_MIC_INPUT_GAIN).toBe(100);
+    expect(MAX_MIC_INPUT_GAIN).toBe(200);
+  });
+
+  test('should convert percentage to linear gain multiplier', () => {
+    expect(percentToGain(0)).toBe(0);
+    expect(percentToGain(100)).toBe(1);
+    expect(percentToGain(200)).toBe(2);
+  });
+
+  test('should clamp out-of-range values to 0..200%', () => {
+    expect(percentToGain(-20)).toBe(0);
+    expect(percentToGain(300)).toBe(2);
+  });
+
+  test('should default non-finite values to 1', () => {
+    expect(percentToGain(Number.NaN)).toBe(1);
+    expect(percentToGain(Number.POSITIVE_INFINITY)).toBe(1);
+    expect(percentToGain(Number.NEGATIVE_INFINITY)).toBe(1);
   });
 });

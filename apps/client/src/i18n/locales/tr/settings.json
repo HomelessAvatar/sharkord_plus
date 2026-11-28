@@ -106,6 +106,8 @@
   "noiseSuppressionDtlnNotes": "Deneysel ve en ağır seçenek. Daha hızlı donanımlarda denemek için en uygunu.",
   "noiseSuppressionExperimentalWarning": "RNNoise ve DTLN deneyseldir ve her tarayıcıda, cihazda veya mikrofon kurulumunda tam çalışmayabilir.",
   "autoGainControlLabel": "Otomatik kazanç kontrolü",
+  "micInputGainLabel": "Mikrofon Giriş Kazancı",
+  "micInputGainDesc": "Mikrofonunuzun ses seviyesini ses kanalına gönderilmeden önce ayarlayın.",
   "noiseGateLabel": "Gürültü Geçidi",
   "noiseGateUnavailable": "Gürültü geçidi kullanılamıyor. Mikrofon sesi geçit uygulanmadan gönderilecek.",
   "microphoneTestLabel": "Mikrofon Testi",
