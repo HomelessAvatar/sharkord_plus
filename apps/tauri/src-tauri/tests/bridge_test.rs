@@ -4,7 +4,7 @@ use sharkord_tauri_lib::bridge::{
     get_diagnostics_info, BridgeState, HotkeyCapabilities, NotificationState, UnreadState,
 };
 use sharkord_tauri_lib::shortcuts::{self, HotkeyBinding, HotkeyError, ShortcutStateMap};
-use sharkord_tauri_lib::tray;
+use sharkord_tauri_lib::tray::{self, overlay_status_dot, TrayVoiceState};
 use std::sync::atomic::Ordering;
 
 #[test]
@@ -26,6 +26,7 @@ fn test_bridge_methods_present_in_js() {
         "setUnreadState",
         "setConnectionState",
         "setVoiceActive",
+        "setVoiceState",
         "startSystemAudio",
         "stopSystemAudio",
         "showNotification",
@@ -195,4 +196,59 @@ fn test_notification_click_event_structure_and_state() {
     // Direct retrieval by ID for second notification
     let retrieved_plugin = notif_state.get_or_latest(Some(2));
     assert_eq!(retrieved_plugin, Some(plugin_target));
+}
+
+#[test]
+fn test_tray_voice_state_from_str_and_tooltip() {
+    assert_eq!(TrayVoiceState::from_str("idle"), TrayVoiceState::Idle);
+    assert_eq!(TrayVoiceState::from_str("active"), TrayVoiceState::Active);
+    assert_eq!(TrayVoiceState::from_str("muted"), TrayVoiceState::Muted);
+    assert_eq!(TrayVoiceState::from_str("deafened"), TrayVoiceState::Deafened);
+    assert_eq!(TrayVoiceState::from_str("unknown"), TrayVoiceState::Idle);
+    assert_eq!(TrayVoiceState::from_str(""), TrayVoiceState::Idle);
+
+    assert_eq!(TrayVoiceState::Idle.tooltip(), "VibeShark");
+    assert_eq!(
+        TrayVoiceState::Active.tooltip(),
+        "VibeShark - Voice Active"
+    );
+    assert_eq!(TrayVoiceState::Muted.tooltip(), "VibeShark - Muted");
+    assert_eq!(TrayVoiceState::Deafened.tooltip(), "VibeShark - Deafened");
+}
+
+#[test]
+fn test_overlay_status_dot_modifies_bottom_right_and_handles_small_buffers() {
+    // Empty and undersized buffers must not panic
+    let mut empty: Vec<u8> = vec![];
+    overlay_status_dot(&mut empty, 0, 0, [34, 197, 94, 255]);
+    overlay_status_dot(&mut empty, 16, 16, [34, 197, 94, 255]);
+
+    let mut tiny = vec![0u8; 4];
+    overlay_status_dot(&mut tiny, 1, 1, [34, 197, 94, 255]);
+
+    // 32x32 RGBA buffer initialized to transparent black
+    let width = 32u32;
+    let height = 32u32;
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    let color = [34, 197, 94, 255];
+    overlay_status_dot(&mut rgba, width, height, color);
+
+    // Top-left pixel should remain untouched
+    assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
+
+    // Bottom-right region should contain the dot color
+    let mut found_dot_pixel = false;
+    for y in (height * 2 / 3)..height {
+        for x in (width * 2 / 3)..width {
+            let idx = ((y * width + x) * 4) as usize;
+            if rgba[idx..idx + 4] == color {
+                found_dot_pixel = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        found_dot_pixel,
+        "Expected bottom-right corner to contain status dot pixels"
+    );
 }

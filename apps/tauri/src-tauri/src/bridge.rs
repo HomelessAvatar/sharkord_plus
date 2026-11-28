@@ -150,6 +150,23 @@ pub fn set_voice_active(app: tauri::AppHandle, active: bool) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub fn set_voice_state(
+    app: tauri::AppHandle,
+    bridge: tauri::State<'_, BridgeState>,
+    state: String,
+) -> Result<(), String> {
+    let voice_state = if bridge.dynamic_tray_icon.load(Ordering::SeqCst) {
+        tray::TrayVoiceState::from_str(&state)
+    } else {
+        tray::TrayVoiceState::Idle
+    };
+    tray::set_tray_voice_state(&app, voice_state);
+    let active = voice_state != tray::TrayVoiceState::Idle;
+    let _ = crate::mobile_voice::set_mobile_voice_active(app, active);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn start_system_audio(_options: Option<serde_json::Value>) -> Result<bool, String> {
     // Loopback virtual audio capture is not yet attached
     Ok(false)

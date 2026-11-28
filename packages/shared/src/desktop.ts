@@ -16,6 +16,15 @@ export const DESKTOP_CONNECTION_STATES = [
 export type TDesktopConnectionState =
   (typeof DESKTOP_CONNECTION_STATES)[number];
 
+export const VOICE_TRAY_STATES = [
+  'idle',
+  'active',
+  'muted',
+  'deafened'
+] as const;
+
+export type TVoiceTrayState = (typeof VOICE_TRAY_STATES)[number];
+
 export type TDesktopHotkeyBinding = {
   actionId: string;
   combo: string;
@@ -92,6 +101,7 @@ export type TDesktopBridge = {
   setUnreadState: (state: TDesktopUnreadState) => void;
   setConnectionState: (state: TDesktopConnectionState) => void;
   setVoiceActive: (active: boolean) => void;
+  setVoiceState?: (state: TVoiceTrayState) => void;
   startSystemAudio: (options?: TDesktopStartAudioOptions) => Promise<boolean>;
   stopSystemAudio: () => Promise<void>;
   showNotification: (notification: TAppNotification) => void;

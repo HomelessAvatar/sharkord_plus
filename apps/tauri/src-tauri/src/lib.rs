@@ -95,6 +95,7 @@ pub fn run() {
             bridge::set_unread_state,
             bridge::set_connection_state,
             bridge::set_voice_active,
+            bridge::set_voice_state,
             bridge::start_system_audio,
             bridge::stop_system_audio,
             bridge::show_notification,

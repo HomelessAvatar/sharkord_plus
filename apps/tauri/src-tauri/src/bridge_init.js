@@ -203,6 +203,13 @@ const DESKTOP_BRIDGE_VERSION = 1;
         invoke('set_mobile_voice_active', { active: Boolean(active) }).catch(() => {});
       },
 
+      setVoiceState: (state) => {
+        const voiceState = typeof state === 'string' ? state : 'idle';
+        invoke('set_voice_state', { state: voiceState }).catch((e) => {
+          console.error('[SharkordDesktop] Failed to set voice state:', e);
+        });
+      },
+
       startSystemAudio: async (options) => {
         try {
           const result = await invoke('start_system_audio', { options: options || null });
