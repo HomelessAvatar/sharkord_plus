@@ -8,7 +8,7 @@
   [![Desktop](https://github.com/HomelessAvatar/sharkord_plus/actions/workflows/desktop.yml/badge.svg)](https://github.com/HomelessAvatar/sharkord_plus/actions/workflows/desktop.yml)
   [![Version](https://img.shields.io/github/v/release/HomelessAvatar/sharkord_plus?include_prereleases&label=version)](https://github.com/HomelessAvatar/sharkord_plus/releases)
   [![License](https://img.shields.io/github/license/HomelessAvatar/sharkord_plus)](LICENSE)
-  [![Upstream](https://img.shields.io/badge/Upstream-Sharkord%20v0.0.32-blue.svg)](https://github.com/Sharkord/sharkord)
+  [![Upstream](https://img.shields.io/badge/Upstream-Sharkord%20v0.0.33-blue.svg)](https://github.com/Sharkord/sharkord)
   [![Rust](https://img.shields.io/badge/Rust-1.85+-orange.svg)](https://www.rust-lang.org)
   [![Tauri](https://img.shields.io/badge/Tauri-2.0%20Universal-24C8DB.svg)](https://tauri.app)
   [![GPUI](https://img.shields.io/badge/UI-GPUI%20Native-purple.svg)](https://github.com/zed-industries/zed)
@@ -65,6 +65,11 @@ While standard Sharkord provides a fantastic Discord-like self-hosted experience
 ### 🔊 4. Selective Per-Window & Application Audio Loopback
 - **Targeted Audio Sharing:** Stream audio exclusively from a specific game or application window without broadcasting background music, private voice calls, or browser sounds.
 - Powered by high-speed low-latency WASAPI loopback (`@vencord/venmic`) with process ID filtering.
+
+### 🎙️ 5. Enhanced Voice, Audio Graph & UX (v0.3.24+)
+- **Web Audio `GainNode` Engine:** Per-participant and stream volume boost up to **200%** with a persistent **Master Volume** slider and safety limiter, plus **Microphone Input Gain** (`0–200%`) reflected in both voice calls and the Microphone Test meter.
+- **Hotkeys & Device Switching:** **Push to Mute** (with key-release capability guard and PTT mutual exclusion), live microphone/camera **hot-swapping** without rejoining, and **dynamic desktop tray icons** reflecting active, muted, and deafened voice states.
+- **Resilient Streaming & Moderation:** Automatic **camera & screen share resumption** after transient WebSocket reconnects (`maintain-framerate` sender guard), **Do Not Disturb (DND)** & **Invisible** user statuses, **channel-scoped members sidebar** for private/DM channels, **attachment management when editing messages**, **separate DM pin permission** (`PIN_DM_MESSAGES`), **`?channelId=` channel deep links**, and **username moderation** against reserved names and invisible/control Unicode characters.
 
 ---
 
@@ -154,7 +159,7 @@ VibeShark follows [Semantic Versioning (SemVer 2.0.0)](https://semver.org/):
 * **Upstream Compatibility Matrix:**
   | VibeShark Version | Compatible Sharkord Upstream Server |
   |-------------------|-------------------------------------|
-  | `v0.3.x`          | `v0.0.32`+ (and backward compatible to `0.0.28`) |
+  | `v0.3.x`          | `v0.0.33`+ (and backward compatible to `0.0.28`) |
   | `v0.1.x` - `v0.2.x` | `v0.0.31`+ (and backward compatible to `0.0.28`) |
 
 ---
