@@ -33,7 +33,7 @@
 > [!NOTE]
 > **VibeShark** is an open-source project built with **100% vibe coding**—conceived, architected, and continuously developed in symbiotic collaboration with state-of-the-art AI agents (Google DeepMind Antigravity, Claude, and specialized reasoning tools).
 >
-> * **Radical Transparency:** Following the philosophy of pioneering AI-driven community forks (such as *VibePolla* for Sunshine/Apollo), we believe in open and honest attribution of our AI-native workflow.
+> * **Radical Transparency:** Following the philosophy of pioneering AI-driven community forks (such as <a href="https://github.com/Nonary/Vibepollo">VibePollo</a> for Sunshine/Apollo), we believe in open and honest attribution of our AI-native workflow.
 > * **Engineering Rigor:** "Vibe coding" here is paired with enterprise-grade engineering discipline: 26+ automated Rust unit & integration tests, strict TypeScript type safety, static analysis, and continuous delivery via GitHub Actions.
 > * **Upstream Respect:** We maintain full backward compatibility with upstream Sharkord instances and deeply appreciate the core architecture created by [diogomartino](https://github.com/diogomartino) and the Sharkord community.
 
